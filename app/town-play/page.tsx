@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import TownPlayClient from "./TownPlayClient";
+import { TownAssetPreload } from "./TownAssetPreload";
 
 export const metadata: Metadata = {
   title: "河湾手记 · 侦探小镇",
@@ -7,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function TownPlayPage() {
-  return <TownPlayClient />;
+  return <><TownAssetPreload /><TownPlayClient /></>;
 }

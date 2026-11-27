@@ -12,6 +12,7 @@ import { chooseTownInteraction, type TownInteraction } from "./town-interaction"
 import { clockHours, easeGrade, gradeAt } from "./town-lighting";
 import { createRain } from "./town-rain";
 import { createUmbrellas } from "./town-umbrellas";
+import { RESIDENT_MANIFEST_URL, TOWN_MANIFEST_URL, townAssetUrls, townDelivery } from "./town-assets";
 import { easeWeather, fogRange, weatherAt, weatherGrade, type Weather } from "./town-weather";
 import { createResidentEncounter } from "./resident-encounter";
 import { createWorldLabels, type TownEmote, type TownPlaceTag } from "./world-labels";
@@ -153,21 +154,18 @@ export default function TownScene(props: Props) {
     async function load() {
       try {
         const [manifestResponse, residentManifestResponse] = await Promise.all([
-          fetch("/assets/riverbend/v1/manifest.json", { signal: abort.signal }),
-          fetch("/assets/riverbend/residents-v2/manifest.json", { signal: abort.signal })
+          fetch(TOWN_MANIFEST_URL, { signal: abort.signal }),
+          fetch(RESIDENT_MANIFEST_URL, { signal: abort.signal })
         ]);
         if (!manifestResponse.ok || !residentManifestResponse.ok) throw new Error("场景目录未能载入");
         const manifest = await manifestResponse.json();
         const residentManifest = await residentManifestResponse.json();
         if (residentManifest.baseAssetSha256 !== manifest.asset.sha256 || residentManifest.collisionRadius !== RESIDENT_RADIUS) throw new Error("居民与街区版本不一致，请重新载入。");
-        const delivery: { url: string; sha256: string } = manifest.delivery?.identitySha256 === manifest.asset.sha256 ? manifest.delivery : manifest.asset;
-        // ?v= is the file's own hash, so next.config can let the browser keep it for a year.
-        const versioned = (url: string, sha256: string) => `${url}?v=${sha256.slice(0, 16)}`;
+        const delivery = townDelivery(manifest), urls = townAssetUrls(manifest, residentManifest);
         const [navResponse, assetResponse, residentResponse] = await Promise.all([
-          fetch(versioned(manifest.navigation.url, manifest.navigation.sha256), { signal: abort.signal }),
-          // The lossless meshopt copy when one is published; asset.sha256 stays the identity notebooks record.
-          fetch(versioned(delivery.url, delivery.sha256), { signal: abort.signal }),
-          fetch(versioned(residentManifest.asset.url, residentManifest.asset.sha256), { signal: abort.signal })
+          fetch(urls.navigation, { signal: abort.signal }),
+          fetch(urls.model, { signal: abort.signal }),
+          fetch(urls.residents, { signal: abort.signal })
         ]);
         if (!navResponse.ok || !assetResponse.ok || !residentResponse.ok) throw new Error("小镇资源未能载入");
         const navBytes = await navResponse.arrayBuffer(), asset = await assetResponse.arrayBuffer(), residentAsset = await residentResponse.arrayBuffer();
