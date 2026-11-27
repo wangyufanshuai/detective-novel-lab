@@ -43,15 +43,16 @@ export function seriesWarning(series: TownCaseSeriesView | null | undefined) {
 }
 
 /** The whole case series grouped by day: what is done, what is open, what waits. */
-export function TownCaseSeries({ series, day }: { series: TownCaseSeriesView; day: number }) {
+export function TownCaseSeries({ series, day, onRecap }: { series: TownCaseSeriesView; day: number; onRecap?: () => void }) {
   const closed = series.cases.filter(c => c.state === "closed").length;
   const today = series.cases.filter(c => c.day === day && c.state !== "closed").length;
   const days = [...new Set(series.cases.map(c => c.day))].sort((a, b) => a - b);
   const warning = seriesWarning(series);
   return <section className={styles.caseSeries} aria-label="河湾案件进度">
     <h3>河湾案件 <small>已结 {closed} / {series.cases.length} 宗</small></h3>
-    <p className={styles.quiet}>{closed === series.cases.length ? "十宗都已归档。" : `${today ? `今天还有 ${today} 宗。` : "今天的案件已经结完。"}手记在第 ${series.endsAt.day} 天 ${series.endsAt.time} 合上。`}</p>
-    {warning && <p className={styles.seriesWarning} role="status">{warning}</p>}
+    <p className={styles.quiet}>{series.minutesLeft <= 0 ? `手记已于第 ${series.endsAt.day} 天 ${series.endsAt.time} 合上。` : closed === series.cases.length ? "十宗都已归档。" : `${today ? `今天还有 ${today} 宗。` : "今天安排的案件已结完。"}${warning ? "" : `手记在第 ${series.endsAt.day} 天 ${series.endsAt.time} 合上。`}`}</p>
+    {warning && series.minutesLeft > 0 && <p className={styles.seriesWarning} role="status">{warning}</p>}
+    {onRecap && <button className={styles.textButton} onClick={onRecap}>查看三日回顾 →</button>}
     {days.map(d => <div key={d} className={styles.seriesDay} data-today={d === day}>
       <span className={styles.eyebrow}>第 {d} 天{d === day ? " · 今天" : ""}</span>
       <ol>{series.cases.filter(c => c.day === d).map(c => <li key={c.ordinal} data-state={c.state}><small>{c.ordinal}</small><strong>{c.title ?? (c.state === "next" ? "等待领取" : "尚未开启")}</strong><span>{STATE_WORD[c.state]}</span></li>)}</ol>

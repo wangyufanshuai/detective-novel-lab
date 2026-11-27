@@ -80,6 +80,7 @@ export function projectTownInvestigation(worldId: string, sceneId: string | null
     leads: [...ref.script.targets.filter(t => !found.has(t.evidenceId)).reduce((open, t) => open.set(t.sceneId, (open.get(t.sceneId) || 0) + 1), new Map<string, number>())].map(([leadSceneId, open]) => ({ sceneId: leadSceneId, open })),
     conversations: session.interrogationLog.map(l => ({ id: l.id, characterId: l.characterId, name: name(l.characterId), question: l.question, answer: l.answer, ...(l.evidenceId ? { evidenceId: l.evidenceId } : {}), corrected: l.challenge?.hit === true })),
     questionedIds: [...new Set(session.interrogationLog.filter(l => !l.evidenceId).map(l => l.characterId))],
+    ...(!solved ? { interviewableIds: Object.keys(ref.script.statements) } : {}),
     ...(session.judgement ? { message: solved ? "证词、时间与物证已相互印证，案件归档。" : "这份结论还不能归档。请核对动机、手法、时间与排除依据，并当面核对有冲突的证词。" } : {}),
     ...(session.submittedTheory ? { lastTheory: structuredClone(session.submittedTheory) } : {}),
     ...(solved ? { resolution: { person: name(c.deductionCase.truth.culpritId), headline: pack.verdict.replace("{person}", name(c.deductionCase.truth.culpritId)), motive: c.deductionCase.truth.motive, method: c.deductionCase.truth.method, timeline: c.deductionCase.truth.trueTimeline.map(t => ({ time: t.time, event: t.event })).sort((a, b) => a.time.localeCompare(b.time)), ending: [...ref.script.ending] } } : {})

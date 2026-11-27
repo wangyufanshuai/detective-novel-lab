@@ -28,13 +28,13 @@ async function act(page: Page, action: Action): Promise<View> {
   }, action);
 }
 
-async function openTown(page: Page) {
-  await page.goto("/town-play");
+async function openTown(page: Page, path = "/town-play") {
+  await page.goto(path);
   await expect(page.locator("main[data-ready='true']")).toBeVisible({ timeout: 120_000 });
 }
 
-async function startNotebook(page: Page) {
-  await openTown(page);
+async function startNotebook(page: Page, path?: string) {
+  await openTown(page, path);
   await page.getByRole("button", { name: "开始河湾手记" }).click();
   await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
 }
@@ -91,6 +91,29 @@ test.describe("town-play", () => {
     await expect(dialog(page)).toHaveCount(0);
   });
 
+  test("ten-case progress: daily grouping and deadline copy", async ({ page }) => {
+    await startNotebook(page);
+    await page.keyboard.press("j");
+    const journal = dialog(page);
+    const series = journal.getByLabel("河湾案件进度");
+    await expect(series).toBeVisible();
+    await expect(series).toContainText("已结 0 / 10 宗");
+    await expect(series.locator("ol > li")).toHaveCount(10);
+    await expect(series.locator("ol").nth(0).locator("li")).toHaveCount(3);
+    await expect(series.locator("ol").nth(1).locator("li")).toHaveCount(4);
+    await expect(series.locator("ol").nth(2).locator("li")).toHaveCount(3);
+    await expect(series.locator("ol li > small")).toHaveText([
+      "第一宗", "第二宗", "第三宗", "第四宗", "第五宗", "第六宗", "第七宗", "第八宗", "第九宗", "第十宗"
+    ]);
+    await expect(series).toContainText("第 1 天 · 今天");
+    await expect(series).toContainText("第 4 天 08:00 合上");
+    await expect(series.locator("li[data-state='next']")).toHaveCount(1);
+    await expect(series.locator("li[data-state='later']")).toHaveCount(9);
+    await expect(series).not.toContainText("没有北面的地图");
+    expect(await series.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+  });
+
   test("bookshop interior: walk in, take the notebook, search, walk out", async ({ page }) => {
     await openTown(page);
     await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
@@ -106,6 +129,7 @@ test.describe("town-play", () => {
     const slip = page.locator("[class*=interiorSlip]");
     await expect(slip).toContainText("领取了调查手记");
     await slip.getByRole("button", { name: "收好" }).click();
+    await expect(spots.getByRole("button", { name: /问案.*许知微/ })).toBeVisible();
     await spots.getByRole("button").filter({ hasText: "展台" }).click();
     await expect(slip).toContainText("断开的蓝封条");
     await expect(spots.getByRole("button").filter({ hasText: "展台" })).toContainText("1/1");
@@ -134,7 +158,7 @@ test.describe("town-play", () => {
   });
 
   test("night at the inn: rest from the evening, wake on day 2", async ({ page }) => {
-    await openTown(page);
+    await openTown(page, "/town-play?diagnostics=1");
     await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
     await page.getByRole("button", { name: "开始河湾手记" }).click();
     await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
@@ -152,6 +176,64 @@ test.describe("town-play", () => {
     await expect(page.getByRole("status", { name: "新的一天" })).toContainText("第 2 天", { timeout: 60_000 });
     await expect(page.getByLabel("小镇时间")).toContainText("08:00");
     await expect(page.getByLabel("小镇时间")).toContainText("第 2 天");
+    await expect(page.getByLabel("小镇时间")).toContainText("雾");
+    const residentWeather = () => page.locator("[data-town-scene]").evaluate(element =>
+      (element as HTMLElement & { townDiagnostics?: { residentWeather: string; umbrellaActors: string[]; visibleResidents: { actorId: string }[] } }).townDiagnostics);
+    await expect.poll(async () => (await residentWeather())?.residentWeather).toBe("fog");
+    expect((await residentWeather())?.umbrellaActors).toEqual([]);
+    let morning = await act(page, { kind: "wait", minutes: 60 });
+    while (morning.time < "18:30") morning = await act(page, { kind: "wait", minutes: 60 });
+    await reloadTown(page);
+    await expect(page.getByLabel("小镇时间")).toContainText("雨");
+    await expect.poll(async () => (await residentWeather())?.umbrellaActors.length).toBeGreaterThan(0);
+    const rain = await residentWeather();
+    expect(rain?.residentWeather).toBe("rain");
+    expect(rain?.umbrellaActors).toEqual(rain?.visibleResidents.map(person => person.actorId));
+    await page.keyboard.press("e");
+    await expect(page.getByRole("heading", { name: "桥畔旅馆" })).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "桥畔旅馆" })).toHaveCount(0);
+  });
+
+  test("series deadline: final night, unfinished cases and reopening the recap", async ({ page }) => {
+    await startNotebook(page);
+    await act(page, { kind: "arrive", sceneId: "books" });
+    await act(page, { kind: "case-open" });
+    await act(page, { kind: "case-search", targetId: "rb-search-1" });
+    await act(page, { kind: "case-search", targetId: "rb-search-2" });
+    const attempted = await act(page, { kind: "case-submit", theory: {
+      culpritId: "rb-zhou-yan", motive: "", method: "", evidenceIds: ["rb-clue-01", "rb-clue-02"],
+      proof: { motiveEvidenceIds: ["rb-clue-02"], methodEvidenceIds: ["rb-clue-01"] }
+    } });
+    expect(attempted.investigation?.solved).toBe(false);
+    let view = await act(page, { kind: "arrive", sceneId: "inn" });
+    for (let night = 0; night < 3; night++) {
+      while (view.time < "17:00") view = await act(page, { kind: "wait", minutes: 60 });
+      if (night < 2) view = await act(page, { kind: "rest" });
+    }
+    await reloadTown(page);
+    const finale = page.getByRole("dialog", { name: "第 4 天 08:00，河湾手记合上" });
+    await expect(finale).toHaveCount(0);
+    await page.keyboard.press("e");
+    const rest = page.getByLabel("房间里可以查看的地方").getByRole("button").filter({ hasText: "订房过夜" });
+    await expect(rest).toBeVisible({ timeout: 15_000 });
+    await rest.click();
+    await expect(finale).toBeVisible({ timeout: 60_000 });
+    await expect(finale).toContainText("已结案 0 / 10 宗");
+    await expect(finale.getByLabel("每日案件回顾")).toContainText("完成 0 / 4 宗");
+    await expect(finale.locator("li[data-status='unfinished']")).toHaveCount(10);
+    await expect(finale).toContainText("第七分钟");
+    await expect(finale).toContainText("推断未通过");
+    await expect(finale).not.toContainText("许知微");
+    await finale.getByRole("button", { name: "回看河湾手记 →" }).click();
+    const recap = page.getByRole("button", { name: "查看三日回顾 →" });
+    await expect(recap).toBeVisible();
+    await recap.click();
+    await expect(finale).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(finale).toHaveCount(0);
+    await expect(recap).toBeVisible();
   });
 
   test("case path: open, search, question, board, wrong theory, solve", async ({ page }, testInfo) => {
@@ -247,11 +329,20 @@ test.describe("town-play", () => {
     const tracker2 = page.getByLabel("案件进度");
     await expect(tracker2).toContainText("新委托 · 第二宗");
     await expect(tracker2).toContainText("旅馆的募捐箱被撬了");
+    const trackerToggle = tracker2.getByRole("button", { expanded: false });
+    if (await trackerToggle.count()) await trackerToggle.click();
+    await expect(tracker2.getByRole("button", { name: "在地图上标记桥畔旅馆" })).toBeVisible();
     await act(page, { kind: "arrive", sceneId: "inn" });
     view = await act(page, { kind: "case-open" });
     expect(view.investigation?.solved).toBe(false);
     await reloadTown(page);
     await expect(page.getByLabel("案件进度")).toContainText("借来的凿子");
+    await page.keyboard.press("j");
+    const progress = page.getByLabel("河湾案件进度");
+    await expect(progress).toContainText("已结 1 / 10 宗");
+    await expect(progress.locator("li[data-state='closed']")).toContainText("第七分钟");
+    await expect(progress.locator("li[data-state='active']")).toContainText("借来的凿子");
+    await page.keyboard.press("Escape");
     await page.keyboard.press("k");
     const book2 = dialog(page).getByLabel("案件本");
     await expect(book2).toContainText("河湾 · 第二宗");

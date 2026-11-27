@@ -398,6 +398,7 @@
 .archiveActions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
 .archiveActions button { min-height: 44px; }
 @media (max-width: 430px) { .archiveShelf li { align-items: start; flex-direction: column; gap: 5px; } }
+@media (max-width: 430px) { .seriesDay li { grid-template-columns: 4em 1fr; gap: 3px 8px; } .seriesDay li span { grid-column: 2; } }
 
 /* Sound settings */
 .soundSettings { display: grid; gap: 10px; }
@@ -434,10 +435,23 @@
 .finaleNext small { font: 600 11px 'Noto Sans SC', sans-serif; color: var(--tp-brass); letter-spacing: .12em; }
 .finaleActions { display: flex; align-items: center; gap: 18px; margin-top: 4px; }
 .finaleActions .primary { margin: 0; }
+.seriesRecap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.seriesRecap div { display: grid; gap: 3px; padding: 9px 10px; background: var(--tp-paper-deep); border: 1px solid var(--tp-line); }
+.seriesRecap strong { font: 600 13px 'Noto Serif SC', serif; }
+.seriesRecap span { font-size: 11px; color: var(--tp-ink-muted); }
+.seriesFinalePaper h2 { padding-right: 92px; }
+.finaleCases { list-style: none; display: grid; gap: 5px; margin: 0; padding: 0; }
+.finaleCases li { display: grid; grid-template-columns: 4.5em 1fr auto; gap: 8px; align-items: baseline; padding: 6px 8px; border-bottom: 1px dashed var(--tp-line); font-size: 12px; }
+.finaleCases li > span { color: var(--tp-olive-deep); }
+.finaleCases li strong { font: 600 13px 'Noto Serif SC', serif; }
+.finaleCases li em { color: var(--tp-ink-muted); font-style: normal; font-size: 11px; }
+.finaleCases li[data-status='unfinished'] strong { color: var(--tp-ink-muted); font-weight: 400; }
+@media (max-width: 520px) { .seriesRecap { grid-template-columns: 1fr; } .finaleCases li { grid-template-columns: 4em 1fr; } .finaleCases li em { grid-column: 2; } }
 @keyframes finaleFade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes finaleRise { from { opacity: 0; transform: translateY(18px) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes finaleStamp { from { opacity: 0; transform: rotate(-9deg) scale(2.4); } 70% { opacity: .95; } to { opacity: .88; transform: rotate(-9deg) scale(1); } }
 @media (max-width: 520px) { .finalePaper { padding: 26px 20px 22px; } .finalePaper h2 { font-size: 23px; padding-right: 70px; } .finaleStamp { font-size: 19px; right: 14px; top: 16px; } .finaleActions { flex-wrap: wrap; } }
+@media (max-width: 430px) { .seriesFinalePaper .finaleStamp { display: none; } .seriesFinalePaper h2 { padding-right: 0; } }
 @media (prefers-reduced-motion: reduce) { .finale::backdrop, .finalePaper, .finaleStamp, .finaleEnding, .finaleNext { animation: none !important; } }
 
 /* First-play guide: one step at a time, bottom-left where the key hints sit. */
@@ -478,6 +492,7 @@
 
 /* Interiors: a room of its own over the paused town. */
 .interior { position: absolute; inset: 0; z-index: 5; background: #1f2b2e; animation: interiorIn .45s ease both; }
+.streetReturn { position: absolute; inset: 0; z-index: 5; pointer-events: none; background: #1f2b2e; animation: interiorIn .24s ease-out reverse both; }
 .interiorCanvas { position: absolute; inset: 0; }
 .interiorCanvas canvas { display: block; width: 100%; height: 100%; }
 .interiorLabels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -521,7 +536,7 @@
   .interior .touchPad { bottom: 24px; }
 }
 @media (pointer: coarse) { .interior .touchPad { display: grid; } }
-@media (prefers-reduced-motion: reduce) { .interior, .interiorSlip { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .interior, .interiorSlip { animation: none; } .streetReturn { display: none; } }
 @media (max-width: 720px) {
   .interiorCard { grid-template-columns: 1fr auto; align-items: center; padding: 10px 12px; }
   .interiorCard > .eyebrow { display: none; }

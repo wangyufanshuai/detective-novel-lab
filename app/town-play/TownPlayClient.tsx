@@ -13,7 +13,7 @@ import { TownSoundSettings } from "./TownSoundSettings";
 import { townSound } from "./town-sound";
 import { useTownSound } from "./useTownSound";
 import type { TownEmote } from "./world-labels";
-import { TownCaseFinale } from "./TownCaseFinale";
+import { TownCaseFinale, TownSeriesFinale } from "./TownCaseFinale";
 import { useTownGuide } from "./town-guide";
 import { TownGuideCard } from "./TownGuideCard";
 import { TownInterior } from "./TownInterior";
@@ -88,6 +88,12 @@ export default function TownPlayClient() {
   const [hasMoved, setHasMoved] = useState(false);
   const [wantGuide, setWantGuide] = useState(true);
   const [interior, setInterior] = useState<string | null>(null);
+  const [exitCount, setExitCount] = useState(0);
+  const leaveInterior = useCallback(() => {
+    keys.current.clear();
+    setInterior(null);
+    setExitCount(count => count + 1);
+  }, []);
   const guide = useTownGuide({ view: world.view, status: world.status, panel, overview, moved: hasMoved });
   // A new morning after a night at the inn: shown when the day advances during this visit.
   const [dawn, setDawn] = useState<number | null>(null);
@@ -105,10 +111,15 @@ export default function TownPlayClient() {
   const [resting, setResting] = useState(false);
   const rest = useCallback(async () => {
     setResting(true);
-    try { if (await world.command({ kind: "rest" })) { setPanel(null); setInterior(null); } } finally { setResting(false); }
-  }, [world]);
+    try { if (await world.command({ kind: "rest" })) { setPanel(null); leaveInterior(); } } finally { setResting(false); }
+  }, [world, leaveInterior]);
   // The verdict moment: only when a case turns solved during this visit, never on reload.
   const [finale, setFinale] = useState<string | null>(null);
+  const [seriesFinaleDismissed, setSeriesFinaleDismissed] = useState(false);
+  const seriesFinale = world.view?.finale;
+  const seriesEnded = seriesFinale?.visible === true;
+  const showSeriesFinale = seriesEnded && !seriesFinaleDismissed && !finale;
+  useEffect(() => { if (!world.view?.finale?.visible) setSeriesFinaleDismissed(false); }, [world.view?.finale?.visible]);
   const solvedCase = useRef<{ id: string; solved: boolean } | null>(null);
   useEffect(() => {
     const c = world.view?.investigation;
@@ -137,10 +148,10 @@ export default function TownPlayClient() {
     for (const person of world.view?.residents ?? []) {
       if (person.visibility !== "observed") continue;
       if (shocked === person.npcId) out[person.actorId] = "shock";
-      else if (c && !c.solved && !c.questionedIds.includes(person.npcId)) out[person.actorId] = "ask";
+      else if (c && !c.solved && !seriesEnded && c.interviewableIds?.includes(person.npcId) && !c.questionedIds.includes(person.npcId)) out[person.actorId] = "ask";
     }
     return out;
-  }, [world.view?.investigation, world.view?.residents, shocked]);
+  }, [world.view?.investigation, world.view?.residents, seriesEnded, shocked]);
 
   useEffect(() => {
     try {
@@ -170,6 +181,7 @@ export default function TownPlayClient() {
     if (panel && !dialog.current?.open) dialog.current?.showModal();
     if (!panel && dialog.current?.open) dialog.current?.close();
   }, [panel]);
+  useEffect(() => { if (showSeriesFinale) keys.current.clear(); }, [showSeriesFinale]);
 
   const inspect = useCallback(() => {
     if (worldPaused) return;
@@ -195,10 +207,10 @@ export default function TownPlayClient() {
     setAreaId(old => old === snapshot.areaId ? old : snapshot.areaId);
   }, []);
   useEffect(() => {
-    if (!ready || worldPaused || areaId === world.view?.sceneId) return;
+    if (!ready || worldPaused || seriesEnded || areaId === world.view?.sceneId) return;
     const timer = window.setTimeout(() => { void world.command({ kind: "arrive", sceneId: areaId }); }, 550);
     return () => window.clearTimeout(timer);
-  }, [ready, worldPaused, areaId, world.view?.sceneId, world.command]);
+  }, [ready, worldPaused, seriesEnded, areaId, world.view?.sceneId, world.command]);
   const download = (href: string, filename: string) => {
     const link = document.createElement("a"); link.href = href; link.download = filename; link.click();
   };
@@ -222,7 +234,7 @@ export default function TownPlayClient() {
       if (event.target instanceof HTMLElement && (event.target.matches("input, textarea, select") || event.target.isContentEditable)) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (panel || finale || interior || !ready || error || world.status !== "ready") return;
+      if (panel || finale || showSeriesFinale || interior || !ready || error || world.status !== "ready") return;
       if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
         event.preventDefault(); keys.current.add(key); return;
       }
@@ -243,7 +255,7 @@ export default function TownPlayClient() {
       window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", clear);
       document.removeEventListener("visibilitychange", clear);
     };
-  }, [panel, finale, interior, ready, error, overview, inspect, chooseTool, worldPaused, world.status, world.view?.investigation, openCase]);
+  }, [panel, finale, showSeriesFinale, interior, ready, error, overview, inspect, chooseTool, worldPaused, world.status, world.view?.investigation, openCase]);
   const mark = (destination: TownDestination) => {
     setWaypoint(destination.entrance); setWaypointName(destination.label); setPanel(null); setOverview(false);
     setToast(`已在地面标记「${destination.label}」，可以步行前往。`);
@@ -267,10 +279,11 @@ export default function TownPlayClient() {
   const hours = clockHours(world.view?.time);
   const sky = world.view ? weatherWord(weatherAt(world.view.day, hours), hours) : null;
   const peopleList = <div className={styles.peopleList}>{world.view?.residents.map(person => <div key={person.npcId}><strong>{person.name}<small>{person.role}</small></strong><span>{person.visibility === "observed" && areaId === person.sceneId ? "本次到访见于" : "上次见于"} {person.locationName}</span><small>第 {person.day} 天 · {person.time}</small></div>)}{!world.view?.residents.length && <p>亲眼见过的人，会记在这里。</p>}</div>;
-  const connectionNotice = world.message && world.status !== "new" && <div className={styles.connectionNotice} role="alert"><p>{world.message}</p><button disabled={world.busy} onClick={() => void world.retry()}>重试保存</button><button disabled={world.busy} onClick={() => void world.reload()}>重新连接手记</button></div>;
+  const connectionNotice = world.message && world.status !== "new" && <div className={styles.connectionNotice} role="alert"><p>{world.message}</p>{(world.pending || world.status === "error") && <><button disabled={world.busy} onClick={() => void world.retry()}>重试保存</button><button disabled={world.busy} onClick={() => void world.reload()}>重新连接手记</button></>}</div>;
 
   return <main id="detective-town-main" tabIndex={-1} className={styles.town} lang="zh-CN" aria-label="河湾小镇探索" data-ready={ready && !error} data-world-state={world.status} data-world-busy={world.busy} data-world-pending={world.pending} data-view={overview ? "overview" : "explore"} data-panel={panel ?? "none"} data-guide={guide.step && ready && world.status === "ready" ? guide.step.id : "none"} data-guide-slot={guide.step && ready && world.status === "ready" ? guide.step.slot ?? "" : ""}>
-    <TownScene keys={keys} overview={overview} paused={!!panel || !!error || worldPaused || !!interior} suspended={!!interior} conversationActorId={panel === "person" ? conversation?.actorId ?? null : null} lantern={lantern} quality={quality} waypoint={waypoint} placeTags={placeTags} emotes={emotes} onMarkPlace={markScene} worldView={world.view} restore={world.restore} onReady={onReady} onUpdate={onUpdate} onError={setError} />
+    <TownScene keys={keys} overview={overview} paused={!!panel || !!error || worldPaused || !!interior || !!finale || showSeriesFinale} suspended={!!interior} conversationActorId={panel === "person" ? conversation?.actorId ?? null : null} lantern={lantern} quality={quality} waypoint={waypoint} placeTags={placeTags} emotes={emotes} onMarkPlace={markScene} worldView={world.view} restore={world.restore} onReady={onReady} onUpdate={onUpdate} onError={setError} />
+    {!interior && exitCount > 0 && <div key={exitCount} className={styles.streetReturn} aria-hidden="true" />}
     <div className={styles.vignette} aria-hidden="true" />
     <header className={styles.arrival}>
       <div className={styles.arrivalSeal}><Icon name="手记" /></div>
@@ -279,7 +292,7 @@ export default function TownPlayClient() {
       </div>
     </header>
     <aside className={styles.dayCard} aria-label="小镇时间" data-period={hours >= 6 && hours < 18 ? "day" : "night"}><TownDayDial time={world.view?.time} /><div>{world.view ? <><strong>{world.view.time}</strong><span>第 {world.view.day} 天 · {dayPeriod(hours)}{sky && <> · <em className={styles.sky}>{sky}</em></>}</span></> : <><strong>河湾小镇</strong><span>新的一段手记</span></>}</div><button aria-label="探索帮助" onClick={() => setPanel("help")}>?</button></aside>
-    {dawn !== null && <div className={styles.dawn} role="status" aria-label="新的一天"><span className={styles.eyebrow}>河湾 · 清晨</span><strong>第 {dawn} 天</strong><p>{world.view?.commission && !world.view.commission.opensOnDay && !(world.view.investigation && !world.view.investigation.solved) ? `新委托：${world.view.commission.hook}` : "镇上的人陆续出门了。"}</p></div>}
+    {dawn !== null && !seriesEnded && <div className={styles.dawn} role="status" aria-label="新的一天"><span className={styles.eyebrow}>河湾 · 清晨</span><strong>第 {dawn} 天</strong><p>{world.view?.commission && !world.view.commission.opensOnDay && !(world.view.investigation && !world.view.investigation.solved) ? `新委托：${world.view.commission.hook}` : "镇上的人陆续出门了。"}</p></div>}
     {/* Status chip only when there is something to say; no developer labels in the player view. */}
     {(world.busy || world.view?.investigation?.solved) && <div className={styles.previewLabel} role="status">{world.busy ? "正在保存这一步…" : `${world.view?.investigation?.title} · 已归档`}</div>}
     {ready && !error && world.status === "ready" && <TownCaseTracker investigation={world.view?.investigation ?? null} commission={world.view?.commission} series={world.view?.series} places={destinations} onMark={markScene} onOpenBook={() => openCase()} onOpenBoard={() => setPanel("board")} />}
@@ -303,22 +316,24 @@ export default function TownPlayClient() {
       {panel && connectionNotice}
       {panel === "person" && conversation && <TownStreetConversation key={conversation.actorId} person={conversation} view={world.view} disabled={worldPaused} command={world.command} openBook={() => openCase()} close={() => setPanel(null)} />}
       {panel === "journal" && <><p className={styles.prose}>每一次到访，都会在这里留下记号。选中地点可以标记方向。</p><div className={styles.journalPlaces}>{destinations.map((d, i) => <button key={d.id} onClick={() => mark(d)}><small>0{i + 1}</small><strong>{d.label}</strong><span>{knownVisited.includes(d.id) ? "已探访 ✓" : "尚未探访"}</span></button>)}</div><button className={styles.textButton} onClick={() => setPanel("people")}>人物目击 · {world.view?.residents.length || 0} 人</button><div className={styles.emptyCase}><Icon name="观察" /><div>{world.view?.investigation && !(world.view.investigation.solved && world.view.commission) ? <><strong>{world.view.investigation.title}</strong><p>{`${world.view.investigation.ordinal} · ${world.view.investigation.clues.length} 份物证 · ${world.view.investigation.solved ? "已经归档" : "继续核对证词与时间"}`}</p><button className={styles.textButton} onClick={() => openCase()}>翻开案件本 →</button> <button className={styles.textButton} onClick={() => setPanel("board")}>案件看板 →</button></> : world.view?.commission ? <><strong>{world.view.commission.hook}</strong><p>{commissionHint(world.view.commission)}</p><button className={styles.textButton} onClick={() => markScene(world.view!.commission!.primarySceneId ?? world.view!.commission!.openAt[0] ?? "inn")}>标记{destinations.find(d => d.id === (world.view!.commission!.primarySceneId ?? world.view!.commission!.openAt[0] ?? "inn"))?.label.replace(/^河湾/, "") ?? "地点"} →</button></> : <><strong>暂时没有委托</strong><p>沿着街道走走，认一认河湾的居民。</p></>}</div></div><button className={styles.textButton} onClick={exportNotes}>导出手记 ↓</button></>}
-      {panel === "journal" && world.view?.series && <TownCaseSeries series={world.view.series} day={world.view.day} />}
+      {panel === "journal" && world.view?.series && <TownCaseSeries series={world.view.series} day={world.view.day} onRecap={seriesEnded ? () => setSeriesFinaleDismissed(false) : undefined} />}
       {panel === "journal" && <TownArchiveList closedCases={closedCases} entries={archive.entries} message={archive.message} loading={!archive.ready} onRead={id => { setArchiveId(id); setPanel("archive"); }} />}
       {panel === "archive" && (archived ? <TownArchivedCase key={archived.id} entry={archived} onBack={() => setPanel("journal")} onExport={() => exportArchived(archived)} /> : <p className={styles.quiet}>本机尚无这宗案件的完整记录。<button className={styles.textButton} onClick={() => setPanel("journal")}>返回手记</button></p>)}
       {panel === "board" && world.view?.investigation && <TownCaseBoard key={world.view.investigation.id} investigation={world.view.investigation} residents={world.view.residents} places={destinations} openBook={openCase} onMark={markScene} />}
-      {panel === "case" && world.view?.investigation && <TownCaseBook key={`${world.view.investigation.id}-${caseTab ?? ""}`} initialTab={caseTab} investigation={world.view.investigation} residents={world.view.residents} disabled={worldPaused} command={world.command} places={destinations} onMark={markScene} />}
+      {panel === "case" && world.view?.investigation && <TownCaseBook key={`${world.view.investigation.id}-${caseTab ?? ""}`} initialTab={caseTab} investigation={world.view.investigation} residents={world.view.residents} disabled={worldPaused || seriesEnded} command={world.command} places={destinations} onMark={markScene} />}
       {panel === "people" && <><p className={styles.prose}>这里只记下亲眼见到的人。离开后保留上次目击地点与时间。</p>{peopleList}</>}
       {panel === "notes" && <><label htmlFor="riverbend-notes" className={styles.quiet}>记下一个地标、一条路线，或你想回来的理由。</label><textarea id="riverbend-notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={8000} placeholder="钟楼在广场的北面……" rows={7} /><div className={styles.notesFooter}><span>{saveStatus}</span><button className={styles.textButton} onClick={exportNotes}>导出手记 ↓</button></div></>}
       {panel === "settings" && <><p className={styles.prose}>打开手记时，角色会停下脚步。到访和等待会推进居民的日程。</p><fieldset className={styles.settings}><legend>画面</legend><label><input type="radio" name="quality" checked={quality === "high"} onChange={() => setQuality("high")} /> 清晰 · 较高画质</label><label><input type="radio" name="quality" checked={quality === "balanced"} onChange={() => setQuality("balanced")} /> 轻量 · 降低功耗</label></fieldset><TownSoundSettings /><div className={styles.waitChoices}><span>在这里歇一会儿</span>{([15, 30, 60] as const).map(minutes => <button key={minutes} disabled={worldPaused || areaId !== world.view?.sceneId} onClick={() => void world.command({ kind: "wait", minutes })}>{minutes === 60 ? "一小时" : `${minutes} 分钟`}</button>)}</div><p className={styles.quiet}>居民会按日程改变地点。首案可在旧书店或警务所开启。手记保存到本机项目，随手写的笔记保存在这个浏览器。</p><button className={styles.primary} onClick={() => setPanel(null)}>返回小镇</button></>}
       {panel === "bag" && <><p className={styles.prose}>观察镜、地图、手记本、铅笔、相机与提灯，已经放进你的行囊。</p><div className={styles.bagTools}>{tools.slice(0, 6).map(name => <div key={name}><Icon name={name} /><span>{name}</span></div>)}</div><p className={styles.quiet}>{world.view?.investigation ? `案件本里已收录 ${world.view.investigation.clues.length} 份物证记录。原件留在保管地点。` : "案件物品会在调查后记入手记。底部工具栏可直接使用这些探索工具。"}</p></>}
       {panel === "help" && <><button className={styles.textButton} onClick={() => { guide.restart(); setPanel(null); }}>重新开始新手引导 →</button><div className={styles.helpRow}><kbd>W A S D</kbd><span>或方向键，沿着画面方向走动</span></div><div className={styles.helpRow}><kbd>E</kbd><span>走近居民交谈，靠近店门观察</span></div><div className={styles.helpRow}><kbd>M / J</kbd><span>全镇俯瞰 / 打开手记</span></div><div className={styles.helpRow}><kbd>K / B</kbd><span>领取调查手记后，翻开案件本 / 案件看板</span></div><div className={styles.helpRow}><kbd>1 — 8</kbd><span>切换底部随身工具</span></div><p className={styles.quiet}>触屏可按住左下方方向键行走，点击出现的交谈或地点提示。涉及案件的询问与物证核对会用五分钟，并保存到手记。</p></>}
     </dialog>
-    {interior && world.view && <TownInterior key={interior} room={ROOMS[interior]} view={world.view} paused={!!panel || !!finale} busy={worldPaused} message={world.message} command={world.command}
-      onTalk={person => { setConversation(person); setPanel("person"); }} onOpenBook={() => openCase()} onExit={() => setInterior(null)}
+    {interior && world.view && <TownInterior key={interior} room={ROOMS[interior]} view={world.view} paused={!!panel || !!finale || showSeriesFinale} busy={worldPaused} message={world.message} command={world.command}
+      onTalk={person => { setConversation(person); setPanel("person"); }} onOpenBook={() => openCase()} onExit={leaveInterior}
       onRest={() => void rest()} resting={resting} blurb={placeCopy[interior]} />}
     {ready && !error && world.status === "ready" && !overview && !finale && guide.step && <TownGuideCard step={guide.step} index={guide.index} total={guide.total} finishing={guide.finishing} onSkip={guide.skip} />}
     {finale && world.view?.investigation?.id === finale && <TownCaseFinale investigation={world.view.investigation} commission={world.view.commission}
       onRead={() => { setFinale(null); openCase("ending"); }} onClose={() => { setFinale(null); setPanel(null); }} />}
+    {showSeriesFinale && <TownSeriesFinale finale={seriesFinale}
+      onReadJournal={() => { setSeriesFinaleDismissed(true); setPanel("journal"); }} onClose={() => { setSeriesFinaleDismissed(true); }} />}
   </main>;
 }

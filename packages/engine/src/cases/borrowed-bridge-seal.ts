@@ -4,18 +4,18 @@ const CHENG = "rb-cheng-du", BAI = "rb-bai-lu", GU = "rb-gu-yuanshan", HAN = "rb
 const LU = "rb-lu-xingzhou", SHEN = "rb-shen-ying", XU = "rb-xu-zhiwei", SONG = "rb-song-tang";
 const CHEN = "rb-chen-hui", ZHOU = "rb-zhou-yan", LIN = "rb-lin-ali", JIANG = "rb-jiang-zhi";
 
-/** 第八宗。看似伪造的验收牌，实际是未经授权的安全警告。 */
+/** 第五宗。看似伪造的验收牌，实际是未经授权的安全警告。 */
 export const BORROWED_BRIDGE_SEAL: CasePack = {
   revision: "riverbend-borrowed-bridge-seal.v1",
   key: "borrowed-bridge-seal",
-  ordinal: "第八宗",
+  ordinal: "第五宗",
   title: "借来的桥牌",
   theme: "阻止危险也要留下真实签名",
   premise: "第三天清晨，车站木料箱里的放行签被剪掉，换成一块没有编号的木牌。有一车补料因此停在站台。有人说是木工程渡想把合格木料扣下，给自己的私修争取补料。",
   publicCaseFile: "顾远山按站台电波钟在 06:35 开箱，签上仍写着放行；07:15 复核时，箱盖内侧只剩剪开的线和一块「待复检」木牌。请核对同一号木料的验收章、工具箱和桥修工单。",
   question: "谁把没有编号的桥牌放进木料箱",
   verdict: "{person}把没有编号的桥牌放进木料箱",
-  commission: { hook: "木料箱里多了一块借来的桥牌", detail: "车站收到的桥修木料带着一块没有官方编号的‘待复检’木牌，镇上先怀疑程渡私刻验收标记。第 3 天早晨到车站或警务所领取调查手记。", openAt: ["station", "police"], refusal: "请到河湾车站或警务所领取桥修木料的调查手记。" },
+  commission: { hook: "木料箱里多了一块借来的桥牌", detail: "车站收到的桥修木料带着一块没有官方编号的‘待复检’木牌，镇上先怀疑程渡私刻验收标记。请到车站或警务所领取调查手记。", openAt: ["station", "police"], refusal: "请到河湾车站或警务所领取桥修木料的调查手记。" },
   after: "same-numbered-luggage",
   day: 2,
   window: { from: "06:25", to: "07:15" },

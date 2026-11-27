@@ -74,7 +74,7 @@ export function createResidentMotion(people: Map<string, THREE.Object3D>, data: 
       actor.visible = true;
     }
   }
-  function update(delta: number, player: TownPoint, paused: boolean, reducedMotion: boolean) {
+  function update(delta: number, player: TownPoint, paused: boolean, reducedMotion: boolean, reaction: "clear" | "fog" | "rain" = "clear") {
     if (!Number.isFinite(delta) || delta <= 0 || delta > .1) return;
     for (const local of locals.values()) {
       if (paused || reducedMotion) { local.walking = false; continue; }
@@ -83,7 +83,7 @@ export function createResidentMotion(people: Map<string, THREE.Object3D>, data: 
       if (local.pause === 0 && local.path.length > 1) {
         const target = local.path[local.waypoint];
         const remaining = distance(local.position, target);
-        const step = Math.min(remaining, delta * .66);
+        const step = Math.min(remaining, delta * (reaction === "fog" ? .42 : reaction === "rain" ? .72 : .66));
         if (remaining < .025) {
           local.waypoint = (local.waypoint + 1) % local.path.length;
           local.pause = 2.5 + local.phase % 3.5;
@@ -97,7 +97,7 @@ export function createResidentMotion(people: Map<string, THREE.Object3D>, data: 
             const heading = Math.atan2(next[0] - local.position[0], -(next[1] - local.position[1]));
             const angle = Math.atan2(Math.sin(heading - local.actor.rotation.y), Math.cos(heading - local.actor.rotation.y));
             local.actor.rotation.y += angle * Math.min(1, delta * 9);
-            local.position = next; local.walking = true; local.blocked = 0; local.phase += delta * 5.8;
+            local.position = next; local.walking = true; local.blocked = 0; local.phase += delta * (reaction === "fog" ? 4.4 : 5.8);
           }
         }
       }
@@ -138,6 +138,7 @@ export function createResidentMotion(people: Map<string, THREE.Object3D>, data: 
           joint.object.rotation.x -= lift * .55;
           joint.object.rotation.z += (name === "arm_left" ? -1 : 1) * lift * .12;
         } else if (name.startsWith("arm_")) joint.object.rotation.x += Math.sin(idle.clock * 1.6 + local.phase) * .02;
+        if (reaction === "rain" && name === "arm_right") joint.object.rotation.x = -.85;
       }
     }
   }

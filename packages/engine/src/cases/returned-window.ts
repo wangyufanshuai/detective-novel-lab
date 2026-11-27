@@ -5,12 +5,12 @@ const JIANG = "rb-jiang-zhi", SONG = "rb-song-tang", GU = "rb-gu-yuanshan", BAI 
 const XU = "rb-xu-zhiwei", SHEN = "rb-shen-ying", HAN = "rb-han-shuo", CHENG = "rb-cheng-du";
 
 export const RETURNED_WINDOW: CasePack = {
-  revision: "riverbend-returned-window.v1", key: "returned-window", ordinal: "第五宗", title: "错开的投递窗",
+  revision: "riverbend-returned-window.v1", key: "returned-window", ordinal: "第七宗", title: "错开的投递窗",
   theme: "保护别人的秘密，不能改写公共记录",
   premise: "第二天下午，邮局发现一封挂号信被盖成‘本人领取’，信封却仍在待寄抽屉。退回联上的日期压痕与补盖字迹没有对齐。",
   publicCaseFile: "挂号信内是旧住户准备离镇的租约副本，封口完整，收件人没有领取。退回联写着本人领取，邮局、警务所和车站的时间记录互相牵连，请核对日期戳、抽屉钥匙和清晨交接。",
   question: "谁把待寄信盖成了本人领取", verdict: "{person}把待寄信盖成了本人领取",
-  commission: { hook: "退回联上的错误日期", detail: "一封挂号信仍在邮局抽屉，退回联却写着本人已经领取。第 2 天下午到邮局或警务所领取调查手记。", openAt: ["post", "police"], refusal: "请到邮局或警务所领取投递记录的调查手记。" },
+  commission: { hook: "退回联上的错误日期", detail: "一封挂号信仍在邮局抽屉，退回联却写着本人已经领取。请到邮局或警务所领取调查手记。", openAt: ["post", "police"], refusal: "请到邮局或警务所领取投递记录的调查手记。" },
   after: "silent-tower-bell", day: 2, window: { from: "04:50", to: "07:30" }, ids: { clue: "rb5-clue", search: "rb5-search" },
   historyTag: "riverbend-authored-history", historyNote: "第 2 天邮局退回联与挂号信记录。", timelineSource: "原创第 2 天投递记录案事实 v1",
   culpritId: CHEN, witnessId: ZHOU, suspectIds: [CHEN, ZHOU, LU, JIANG],

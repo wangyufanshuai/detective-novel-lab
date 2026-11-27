@@ -2,7 +2,7 @@
 
 import { commissionLabel } from "./TownInvestigation";
 import { useEffect, useRef } from "react";
-import type { TownCaseView, TownCommissionView } from "@/lib/town-play-contract";
+import type { TownCaseView, TownCommissionView, TownFinaleView } from "@/lib/town-play-contract";
 import styles from "./town-play.module.css";
 
 type Props = {
@@ -41,6 +41,35 @@ export function TownCaseFinale({ investigation: c, commission, onRead, onClose }
       <div className={styles.finaleActions}>
         <button ref={primary} className={styles.primary} onClick={onRead}>读完整的经过 →</button>
         <button className={styles.textButton} onClick={onClose}>回到小镇</button>
+      </div>
+    </div>
+  </dialog>;
+}
+
+export function TownSeriesFinale({ finale, onReadJournal, onClose }: { finale: TownFinaleView; onReadJournal: () => void; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const el = dialog.current;
+    if (el && !el.open) el.showModal();
+    title.current?.focus({ preventScroll: true });
+  }, []);
+  if (!finale.visible) return null;
+  return <dialog ref={dialog} className={styles.finale} aria-labelledby="town-series-finale-title" onCancel={e => { e.preventDefault(); onClose(); }}>
+    <div className={`${styles.finalePaper} ${styles.seriesFinalePaper}`}>
+      <span className={styles.finaleStamp} aria-hidden="true">合上</span>
+      <span className={styles.eyebrow}>河湾 · 三日手记</span>
+      <h2 id="town-series-finale-title" ref={title} tabIndex={-1}>第 {finale.endsAt.day} 天 {finale.endsAt.time}，河湾手记合上</h2>
+      <p className={styles.finaleEnding}>三天的走访到此为止。已结案 {finale.completed} / {finale.total} 宗。</p>
+      <div className={styles.seriesRecap} aria-label="每日案件回顾">
+        {finale.daily.map(day => <div key={day.day}><strong>第 {day.day} 天</strong><span>完成 {day.completed} / {day.total} 宗</span></div>)}
+      </div>
+      <ol className={styles.finaleCases} aria-label="十宗案件结果">
+        {finale.cases.map(item => <li key={item.ordinal} data-status={item.status}><span>{item.ordinal}</span><strong>{item.title ?? "尚未领取"}</strong><em>{item.verdict === "accepted" ? `推断通过${item.person ? ` · ${item.person}` : ""}` : item.verdict === "rejected" ? "未结案 · 推断未通过" : "未结案"}</em></li>)}
+      </ol>
+      <div className={styles.finaleActions}>
+        <button className={styles.primary} onClick={onReadJournal}>回看河湾手记 →</button>
+        <button className={styles.textButton} onClick={onClose}>返回小镇</button>
       </div>
     </div>
   </dialog>;

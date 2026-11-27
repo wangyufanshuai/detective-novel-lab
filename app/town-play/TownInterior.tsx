@@ -71,14 +71,14 @@ export function TownInterior(props: Props) {
   const c = view.investigation;
   const commissionHere = !!view.commission && view.commission.openAt.includes(room.sceneId) && (!c || c.solved);
   const items: Item[] = useMemo(() => {
-    const targets = c && !c.solved ? assignTargets(room, c.searchTargets) : new Map();
+    const targets = c && !c.solved && !view.finale?.visible ? assignTargets(room, c.searchTargets) : new Map();
     const people = view.residents.filter(p => p.visibility === "observed" && p.sceneId === room.sceneId);
     return [
       ...room.spots.map(s => ({ id: `spot-${s.id}`, kind: "spot" as const, name: s.name, at: s.stand, spotId: s.id, targets: targets.get(s.id) ?? [], desk: !!s.desk, rest: !!s.rest, idle: s.idle })),
       ...people.map((p, i) => ({ id: `person-${p.actorId}`, kind: "person" as const, name: p.name, at: room.standing[i % room.standing.length], person: { actorId: p.actorId, npcId: p.npcId, name: p.name, role: p.role, sceneId: room.sceneId } })),
       { id: "door", kind: "door" as const, name: "门口", at: room.door }
     ];
-  }, [room, c, view.residents]);
+  }, [room, c, view.finale?.visible, view.residents]);
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
@@ -330,7 +330,7 @@ export function TownInterior(props: Props) {
   const press = (key: string, on: boolean) => { if (on) { keys.current.add(key); setSlip(null); } else keys.current.delete(key); };
   const restOpen = !!view.rest?.open;
   const spotState = (item: Extract<Item, { kind: "spot" }>) => item.desk && commissionHere ? "commission" : item.rest && restOpen ? "rest" : item.targets.some(t => !t.found) ? "open" : item.targets.length ? "done" : "idle";
-  const verb = (item: Item) => item.kind === "door" ? "出门" : item.kind === "person" ? "交谈" : spotState(item) === "commission" ? "领取调查手记" : spotState(item) === "rest" ? (props.resting ? "入睡中……" : "订房过夜") : spotState(item) === "open" ? "核对" : "查看";
+  const verb = (item: Item) => item.kind === "door" ? "出门" : item.kind === "person" ? (c?.interviewableIds?.includes(item.person.npcId) && !view.finale?.visible ? "问案" : "交谈") : spotState(item) === "commission" ? "领取调查手记" : spotState(item) === "rest" ? (props.resting ? "入睡中……" : "订房过夜") : spotState(item) === "open" ? "核对" : "查看";
 
   return <div className={styles.interior} aria-label={`${room.title}室内`}>
     <div ref={host} className={styles.interiorCanvas} />

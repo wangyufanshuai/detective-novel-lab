@@ -11,6 +11,7 @@ export type TownCaseView = {
   leads: Array<{ sceneId: string; open: number }>;
   conversations: Array<{ id: string; characterId: string; name: string; question: string; answer: string; evidenceId?: string; corrected: boolean }>;
   questionedIds: string[];
+  interviewableIds?: string[];
   message?: string;
   lastTheory?: PlayerTheory;
   resolution?: { person: string; headline: string; motive: string; method: string; timeline: Array<{ time: string; event: string }>; ending: string[] };
@@ -24,6 +25,17 @@ export type TownRestView = { open: true; wakeDay: number } | { open: false; reas
 export type TownCaseSeriesView = {
   cases: Array<{ ordinal: string; day: number; state: "closed" | "active" | "next" | "later"; title?: string }>;
   minutesLeft: number; endsAt: { day: number; time: string };
+};
+export type TownFinaleCaseView = { ordinal: string; day: number; status: "closed" | "unfinished"; verdict: "accepted" | "rejected" | "unsubmitted"; title?: string; person?: string };
+export type TownFinaleDayView = { day: number; total: number; completed: number };
+/** Public, spoiler-safe summary shown after the three-day notebook closes. */
+export type TownFinaleView = { visible: false } | {
+  visible: true;
+  completed: number;
+  total: number;
+  endsAt: { day: number; time: string };
+  cases: TownFinaleCaseView[];
+  daily: TownFinaleDayView[];
 };
 export type TownClosedCaseView = { id: string; ordinal: string; title: string; person: string };
 export type TownCaseAction = { kind: "case-open" } | { kind: "case-search"; targetId: string } |
@@ -41,6 +53,7 @@ export type TownPlayView = ReturnType<typeof townExplorationPlayerView> & {
   commission?: TownCommissionView | null;
   closedCases?: TownClosedCaseView[];
   series?: TownCaseSeriesView | null;
+  finale?: TownFinaleView | null;
   residentWorkEnabled?: boolean;
   /** Overnight stay at the inn: open, or closed with the reason shown to the player. */
   rest?: TownRestView | null;

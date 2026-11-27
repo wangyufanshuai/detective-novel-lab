@@ -4,11 +4,11 @@ const SHEN = "rb-shen-ying", GU = "rb-gu-yuanshan", ZHOU = "rb-zhou-yan", XU = "
 const LU = "rb-lu-xingzhou", LIN = "rb-lin-ali", CHEN = "rb-chen-hui", SONG = "rb-song-tang";
 const JIANG = "rb-jiang-zhi", HAN = "rb-han-shuo", BAI = "rb-bai-lu", CHENG = "rb-cheng-du";
 
-/** 第七宗。第 3 天清晨，假造的登车记录掩盖了真正被拿走的旧档案页。 */
+/** 第八宗。第 3 天清晨，假造的登车记录掩盖了真正被拿走的旧档案页。 */
 export const EMPTY_EIGHTH_TRAIN: CasePack = {
   revision: "riverbend-empty-eighth-train.v1",
   key: "empty-eighth-train",
-  ordinal: "第七宗",
+  ordinal: "第八宗",
   title: "空白的第八班车",
   theme: "保留真相不等于有权替别人安排离开",
   premise: "第三天清晨，车站的第八班车档案袋送到站台时只剩一张空白复写联，原本夹在里面的旧乘客页不见了。警务所公告却贴着一张‘已登车’的便条，镇上先怀疑顾远山替某人抹掉了离镇记录。",

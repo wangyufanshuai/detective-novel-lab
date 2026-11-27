@@ -30,6 +30,7 @@ export function TownStreetConversation({ person, view, disabled, command, openBo
   const [fresh, setFresh] = useState(false);
   const [evidenceId, setEvidenceId] = useState("");
   const c = view?.investigation;
+  const interviewable = c && !c.solved && !view?.finale?.visible && (c.interviewableIds?.includes(person.npcId) ?? true);
   useEffect(() => { setFresh(false); setEvidenceId(""); }, [c?.id, person.npcId]);
   const present = view?.sceneId === person.sceneId && view.residents.some(p => p.actorId === person.actorId && p.npcId === person.npcId && p.visibility === "observed" && p.sceneId === view.sceneId);
   const entry = c ? [...c.conversations].reverse().find(line => line.characterId === person.npcId) : null;
@@ -44,8 +45,8 @@ export function TownStreetConversation({ person, view, disabled, command, openBo
       {(!c || c.solved) && view?.commission && <small>{view.commission.hook}。{commissionHint(view.commission)}</small>}
     </div>
     <div className={styles.streetActions}>
-      {c && !c.solved && <button className={styles.primary} disabled={disabled || !present} onClick={() => void ask({ kind: "case-question", characterId: person.npcId })}>{entry ? "再问问早晨的事" : "问问早晨的事"}<small>交谈用五分钟</small></button>}
-      {c && !c.solved && c.questionedIds.includes(person.npcId) && c.clues.length > 0 && <div className={styles.streetEvidence}><label htmlFor="street-challenge-evidence">拿物证核对<select id="street-challenge-evidence" aria-label="街角核对物证" value={evidenceId} onChange={event => setEvidenceId(event.target.value)}><option value="">选择已取得的物证</option>{c.clues.map(clue => <option key={clue.id} value={clue.id}>{clue.title}</option>)}</select></label><TownEvidencePreview investigation={c} personId={person.npcId} evidenceId={evidenceId} /><button className={styles.textButton} disabled={disabled || !present || !c.clues.some(clue => clue.id === evidenceId)} onClick={() => void ask({ kind: "case-challenge", characterId: person.npcId, evidenceId })}>出示这份物证 · 五分钟</button></div>}
+      {interviewable && <button className={styles.primary} disabled={disabled || !present} onClick={() => void ask({ kind: "case-question", characterId: person.npcId })}>{entry ? "再问问早晨的事" : "问问早晨的事"}<small>交谈用五分钟</small></button>}
+      {interviewable && c.questionedIds.includes(person.npcId) && c.clues.length > 0 && <div className={styles.streetEvidence}><label htmlFor="street-challenge-evidence">拿物证核对<select id="street-challenge-evidence" aria-label="街角核对物证" value={evidenceId} onChange={event => setEvidenceId(event.target.value)}><option value="">选择已取得的物证</option>{c.clues.map(clue => <option key={clue.id} value={clue.id}>{clue.title}</option>)}</select></label><TownEvidencePreview investigation={c} personId={person.npcId} evidenceId={evidenceId} /><button className={styles.textButton} disabled={disabled || !present || !c.clues.some(clue => clue.id === evidenceId)} onClick={() => void ask({ kind: "case-challenge", characterId: person.npcId, evidenceId })}>出示这份物证 · 五分钟</button></div>}
       <div className={styles.streetLinks}>{c && <button className={styles.textButton} onClick={openBook}>翻开案件本</button>}<button className={styles.textButton} onClick={close}>继续走走</button></div>
     </div>
   </section>;
