@@ -1,6 +1,6 @@
 import type { PersistentTownRuntime } from "../persistent-town";
 import type { WorldEvent, WorldState } from "../world-types";
-import { townScheduleTarget } from "./daily-routine";
+import { townCaseDutyLocation, townScheduleTarget } from "./daily-routine";
 import { enableTownResidentWork, RESIDENT_WORK_JOBS, townAbsoluteMinute } from "./resident-work";
 import { buildResidentLifeContext, buildResidentLifeOptions, createResidentLifePlanner, proposeResidentLifeOption, queueResidentLifeChoice, type ResidentLifeContext, type ResidentLifeKind, type ResidentLifeOption, type ResidentLifePlanner } from "./resident-cognition";
 import type { ResidentWorkChoice } from "./resident-work";
@@ -152,6 +152,11 @@ function runResidentLifeBoundary(world:WorldState,runtime:PersistentTownRuntime,
     const p=state.people[npc.id],a=runtime.agentStates.find(a=>a.npcId===npc.id);if(!p||!a||!npc.alive||p.activeId)continue;
     if((runtime.dailyRoutine!.holds[npc.id]?.untilTick??-1)>=runtime.tick+1||runtime.ruleState?.longActions.some(action=>action.actorId===npc.id&&action.status==="running"))continue;
     const night=clock>=1320||clock<420;
+    const caseLocation = townCaseDutyLocation(runtime.dailyRoutine, npc.id, minute);
+    if (caseLocation) {
+      p.target = caseLocation;
+      continue;
+    }
     const appointment=dueResidentAppointment(runtime,npc.id);
     p.target=night||p.needs.energy<22?npc.homeLocationId:p.needs.hunger>=65?(a.locationId===npc.homeLocationId?npc.homeLocationId:(["inn","cafe"].includes(a.locationId)?a.locationId:"cafe")):appointment?.locationId??(p.needs.loneliness>=65?"cafe":townScheduleTarget(npc,minute));
     p.goal=night||p.needs.energy<22?"回家恢复精力":p.needs.hunger>=65?"找个地方吃热饭":p.needs.loneliness>=65?"去咖啡馆与街坊碰面":"完成今天的日常安排";
@@ -169,7 +174,7 @@ function runResidentLifeBoundary(world:WorldState,runtime:PersistentTownRuntime,
     if(p.needs.loneliness>=48&&runtime.tick-p.lastSocialTick>=12&&world.locations.find(l=>l.id===a.locationId)?.kind!=="home"){
       const peer=cast.filter(other=>{
         const q=state.people[other.id],b=runtime.agentStates.find(a=>a.npcId===other.id);
-        return other.id!==npc.id&&other.alive&&q&&!q.activeId&&!dueResidentAppointment(runtime,other.id)&&q.needs.hunger<65&&q.needs.energy>=35&&q.needs.loneliness>=25&&runtime.tick-q.lastSocialTick>=12&&
+        return other.id!==npc.id&&other.alive&&q&&!q.activeId&&!townCaseDutyLocation(runtime.dailyRoutine,other.id,minute)&&!dueResidentAppointment(runtime,other.id)&&q.needs.hunger<65&&q.needs.energy>=35&&q.needs.loneliness>=25&&runtime.tick-q.lastSocialTick>=12&&
           b?.locationId===a.locationId&&!runtime.dailyRoutine!.journeys[other.id]&&!runtime.residentWork?.active[other.id]&&
           (runtime.dailyRoutine!.holds[other.id]?.untilTick??-1)<runtime.tick+1&&!runtime.ruleState?.longActions.some(action=>action.actorId===other.id&&action.status==="running");
       }).sort((x,y)=>((runtime.socialProfiles?.find(s=>s.npcId===npc.id)?.trust[y.id]??5)-residentSocialCaution(runtime,npc.id,y.id))-((runtime.socialProfiles?.find(s=>s.npcId===npc.id)?.trust[x.id]??5)-residentSocialCaution(runtime,npc.id,x.id))||x.id.localeCompare(y.id))[0];

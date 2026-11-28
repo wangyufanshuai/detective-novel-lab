@@ -637,7 +637,10 @@ export function extractCase(
 }
 
 export function runScenario(world: RuntimeWorld, events: WorldEvent[], config: ScenarioConfig) {
+  const expectedRevision = world.persistentRuntime?.commandRevision;
   const result = runTownScenario(world, events, config);
+  // The scenario starts with a fresh simulation, but replaces the same saved world.
+  result.runtime.commandRevision = expectedRevision;
   const nextWorld = result.world as RuntimeWorld;
   nextWorld.persistentRuntime = result.runtime;
   persistRuntimeWorld(nextWorld, result.events);
@@ -997,7 +1000,10 @@ export function diffSnapshots(runtime: PersistentTownRuntime, fromId: string, to
 }
 
 export function rollbackToSnapshot(world: RuntimeWorld, snapshot: TownStateSnapshot) {
+  const expectedRevision = world.persistentRuntime?.commandRevision;
   const result = rollbackTownRuntimeToSnapshot(world, snapshot);
+  // Restoring a simulation checkpoint must preserve the current save revision.
+  result.runtime.commandRevision = expectedRevision;
   const nextWorld = result.world as RuntimeWorld;
   nextWorld.persistentRuntime = result.runtime;
   persistRuntimeWorld(nextWorld);

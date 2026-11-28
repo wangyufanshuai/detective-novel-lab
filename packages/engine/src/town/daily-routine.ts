@@ -11,9 +11,17 @@ export type TownDailyRoutine = {
   lastTick: number;
   journeys: Record<string, DailyRoutineJourney>;
   holds: Record<string, { untilTick: number; reason: string }>;
+  /** Destinations from the active case in an owned Riverbend save. */
+  caseDestinations?: Record<string, string>;
   /** Private, bounded facts. Player APIs must project only locally witnessed passages. */
   passages?: DailyRoutinePassage[];
 };
+
+/** Unfinished interviews resume after breakfast, including on later days. */
+export function townCaseDutyLocation(routine: TownDailyRoutine | undefined, npcId: string, absoluteMinute: number) {
+  const minute = absoluteMinute % 1440;
+  return minute >= 8 * 60 && minute < 23 * 60 ? routine?.caseDestinations?.[npcId] : undefined;
+}
 
 export function townScheduleTarget(npc: NPCProfile, absoluteMinute: number) {
   const minute = ((absoluteMinute % 1440) + 1440) % 1440;
@@ -72,7 +80,8 @@ export function advanceTownDailyRoutines(world: WorldState, runtime: PersistentT
     delete routine.holds[npc.id];
     if (runtime.residentLife?.people[npc.id]?.activeId) continue;
     for (let minute = startMinute; minute < endMinute; minute++) {
-      const target = runtime.residentLife?.people[npc.id]?.target ?? townScheduleTarget(npc, minute);
+      const target = townCaseDutyLocation(routine, npc.id, minute)
+        ?? runtime.residentLife?.people[npc.id]?.target ?? townScheduleTarget(npc, minute);
       if (!ids.has(target) || !ids.has(agent.locationId)) throw new Error(`Daily routine location is missing for ${npc.id}`);
       let journey = routine.journeys[npc.id];
       if (!journey && target !== agent.locationId) {

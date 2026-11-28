@@ -6,6 +6,7 @@ import { RIVERBEND_CASES, riverbendCasePack, type RiverbendCaseScript } from "@/
 import { detectContradictionHit, makeRuleBoundInterrogation, submitWorldTheory, updateTestimonyWithContradiction } from "@/packages/engine/src/world-case";
 import { isPlayerTheoryInput } from "@/packages/engine/src/judgement";
 import { certifyPlayableCase } from "@/packages/engine/src/route-certificate";
+import type { PersistentTownRuntime } from "@/packages/engine/src/persistent-town";
 import type { WorldState, PlayerSession, CaseFromLog, WorldEvent } from "@/packages/engine/src/world-types";
 import type { TownCaseAction, TownCaseView, TownCommissionView, TownClosedCaseView, TownCaseSeriesView } from "@/lib/town-play-contract";
 import { worldRepository as repo } from "./repository";
@@ -23,6 +24,41 @@ function ownedRecords(worldId: string, ref: TownInvestigation) {
   return { c, session };
 }
 const isSolved = (worldId: string, ref?: TownInvestigation) => !!ref && ownedRecords(worldId, ref).session.judgement?.accepted === true;
+
+function authoredEvidence(pack: CasePack, evidenceId: string) {
+  return pack.evidence.find(e => `${pack.ids.clue}-${String(e.n).padStart(2, "0")}` === evidenceId);
+}
+
+/** Rebuild from the owned case and frozen script, including saves from before
+ * case duty existed. The runtime consumes destinations via the road schedule. */
+export function syncTownCaseDestinations(world: WorldState & { persistentRuntime: PersistentTownRuntime }, ref?: TownInvestigation) {
+  const routine = world.persistentRuntime.dailyRoutine;
+  if (!routine?.enabled) return;
+  delete routine.caseDestinations;
+  if (!ref) return;
+  const { c, session } = ownedRecords(world.id, ref);
+  if (session.judgement?.accepted) return;
+
+  const pack = packOf(ref);
+  const found = new Set(session.discoveredEvidenceIds);
+  const destinations: Record<string, string> = {};
+  for (const npc of world.npcs) {
+    if (!Object.hasOwn(ref.script.statements, npc.id)) continue;
+    // Keep regular work as the meeting place where it is part of the case.
+    destinations[npc.id] = [npc.schedule["08:00"], npc.schedule["12:00"], npc.schedule["16:00"]]
+      .find(locationId => pack.scenes.includes(locationId)) ?? pack.scenes[0];
+  }
+  const custodians = new Map<string, typeof ref.script.targets>();
+  for (const target of ref.script.targets) {
+    const npcId = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
+    if (npcId) custodians.set(npcId, [...(custodians.get(npcId) ?? []), target]);
+  }
+  for (const [npcId, targets] of custodians) {
+    const target = targets.find(item => !found.has(item.evidenceId)) ?? targets.at(-1)!;
+    destinations[npcId] = target.sceneId;
+  }
+  routine.caseDestinations = destinations;
+}
 
 /** The next authored case in line: none while one is still open. It may not be
  * ready yet when its history belongs to a later morning (`casePackReady`). */
@@ -121,13 +157,13 @@ export function executeTownInvestigation(input: { world: WorldState; sceneId: st
     const target = input.ref.script.targets.find(t => t.id === command.targetId);
     if (!target || target.sceneId !== sceneId) throw new InvestigationError("需要亲自到达这处地点，才能核对物品。");
     // Saves from before case two carry no `needsPresent`; the authored pack still knows.
-    const needsPresent = target.needsPresent ?? pack.evidence.find(e => `${pack.ids.clue}-${String(e.n).padStart(2, "0")}` === target.evidenceId)?.needsPresent;
+    const needsPresent = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
     if (needsPresent && !input.observedNpcIds.includes(needsPresent)) {
       const who = world.npcs.find(n => n.id === needsPresent);
       throw new InvestigationError(`请等${who?.role ?? ""}${who?.name ?? "相关居民"}回来，再请对方一起核对。`);
     }
     // A clue found before the weather turned stays in the notebook; only an unfound one is blocked.
-    const weather = target.weather ?? pack.evidence.find(e => `${pack.ids.clue}-${String(e.n).padStart(2, "0")}` === target.evidenceId)?.weather;
+    const weather = target.weather ?? authoredEvidence(pack, target.evidenceId)?.weather;
     const blocked = session.discoveredEvidenceIds.includes(target.evidenceId) ? null : evidenceWeatherBlock(weather, casePackDay(pack), world, RIVERBEND_PLAY_DAYS);
     if (blocked) throw new InvestigationError(blocked);
     session.discoveredEvidenceIds = [...new Set([...session.discoveredEvidenceIds, target.evidenceId])];
