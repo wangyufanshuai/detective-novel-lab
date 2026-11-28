@@ -27,7 +27,7 @@ export type GuideStep = {
 };
 
 export const GUIDE_STEPS: GuideStep[] = [
-  { id: "walk", title: "在河湾走一走", text: "用「W」「A」「S」「D」或方向键沿着街道走动。", touch: "按住左下方的方向键走动。", done: f => f.moved },
+  { id: "walk", title: "在河湾走一走", text: "用「W」「A」「S」「D」或方向键沿着街道走动，也可以点一下街面走过去。", touch: "点一下街面就会走过去，也可以按住左下方的方向键。", done: f => f.moved },
   { id: "talk", title: "和居民打个招呼", text: "走近一位居民，出现提示后按「E」交谈。", touch: "走近一位居民，点一下出现的交谈提示。", done: f => f.talked },
   { id: "map", title: "看一眼全镇", text: "按「M」俯瞰全镇。每家店上方都有招牌，点一下就能在街上标记方向。", touch: "点工具栏的「地图」俯瞰全镇，点招牌标记方向。", slot: 2, done: f => f.mapped },
   { id: "commission", title: "领取第一宗委托", text: "右上角写着委托和地点。走到那里，在店门前按「E」，领取调查手记。", touch: "右上角写着委托和地点。走到那里，点店门提示领取调查手记。", done: f => f.hasCase },

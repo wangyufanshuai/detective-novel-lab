@@ -139,6 +139,40 @@ test.describe("town-play", () => {
     await expect(page.getByLabel("案件进度")).toContainText("第七分钟");
   });
 
+  test("tap the street to walk there; a direction key takes over", async ({ page, isMobile }) => {
+    await openTown(page, "/town-play?diagnostics=1");
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    type Diag = { position: [number, number]; tapTarget: [number, number] | null };
+    const diag = () => page.locator("[data-town-scene]").evaluate(node => {
+      const d = (node as unknown as { townDiagnostics: Diag }).townDiagnostics;
+      return { position: d.position, tapTarget: d.tapTarget };
+    });
+    const start = (await diag()).position;
+    const box = (await page.locator("[data-town-scene] canvas").boundingBox())!;
+    // Up and to the right of the detective, onto the open square.
+    const tap = async (dx: number, dy: number) => {
+      const x = box.x + box.width / 2 + dx, y = box.y + box.height / 2 + dy;
+      if (isMobile) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+    };
+    await tap(isMobile ? 60 : 110, isMobile ? -60 : -80);
+    const target = (await diag()).tapTarget;
+    expect(target, "a tap on the street sets a walk target").not.toBeNull();
+    await expect.poll(async () => { const d = await diag(); return Math.hypot(d.position[0] - start[0], d.position[1] - start[1]); }, { timeout: 60_000 }).toBeGreaterThan(1);
+    await expect.poll(async () => (await diag()).tapTarget, { timeout: 60_000 }).toBeNull();
+    const arrived = (await diag()).position;
+    // Residents wander and can stand in the way; the walk then stops beside them.
+    const before = Math.hypot(start[0] - target![0], start[1] - target![1]);
+    expect(Math.hypot(arrived[0] - target![0], arrived[1] - target![1]), "walks toward the tapped spot").toBeLessThan(before - 1);
+
+    await tap(isMobile ? -60 : -110, isMobile ? 60 : 80);
+    expect((await diag()).tapTarget).not.toBeNull();
+    await page.keyboard.down("d");
+    await expect.poll(async () => (await diag()).tapTarget, { timeout: 15_000 }).toBeNull();
+    await page.keyboard.up("d");
+  });
+
   test("every place opens as a room", async ({ page }) => {
     test.setTimeout(480_000);
     await openTown(page);
@@ -222,6 +256,8 @@ test.describe("town-play", () => {
     await expect(rest).toBeVisible({ timeout: 15_000 });
     await rest.click();
     await expect(finale).toBeVisible({ timeout: 60_000 });
+    // Opens at the top: on a phone the heading must be read before the buttons.
+    await expect(finale.getByRole("heading", { name: "这本手记合上了。" })).toBeInViewport();
     await expect(finale).toContainText("第 4 天 08:00");
     await expect(finale).toContainText("已结 0 宗，余下 10 宗");
     await expect(finale.getByLabel("每日案件回顾")).toContainText("完成 0 / 4 宗");

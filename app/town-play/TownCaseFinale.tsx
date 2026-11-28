@@ -23,7 +23,9 @@ export function TownCaseFinale({ investigation: c, commission, onRead, onClose }
   useEffect(() => {
     const el = dialog.current;
     if (el && !el.open) el.showModal();
-    primary.current?.focus();
+    // Keyboard focus on the main action, but open at the top so the heading is read first on phones.
+    primary.current?.focus({ preventScroll: true });
+    el?.firstElementChild?.scrollTo(0, 0);
   }, []);
   if (!c.resolution) return null;
   const r = c.resolution;

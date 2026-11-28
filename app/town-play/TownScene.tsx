@@ -95,6 +95,10 @@ export default function TownScene(props: Props) {
     const marker = new THREE.Mesh(new THREE.RingGeometry(.62, .74, 40), new THREE.MeshBasicMaterial({ color: "#dcaf5a", side: THREE.DoubleSide, depthTest: false, transparent: true }));
     marker.rotation.x = -Math.PI / 2; marker.renderOrder = 4; marker.visible = false;
     scene.add(marker);
+    // Where a tap or click asked the detective to walk; fades as they arrive.
+    const tapMark = new THREE.Mesh(new THREE.RingGeometry(.2, .28, 32), new THREE.MeshBasicMaterial({ color: "#f5cf79", side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: .85 }));
+    tapMark.rotation.x = -Math.PI / 2; tapMark.renderOrder = 4; tapMark.visible = false;
+    scene.add(tapMark);
     const contactRing = new THREE.Mesh(new THREE.RingGeometry(.65, .69, 40), new THREE.MeshBasicMaterial({ color: "#ebc980", side: THREE.DoubleSide, depthTest: false }));
     contactRing.rotation.x = -Math.PI / 2; contactRing.renderOrder = 4; contactRing.visible = false;
     scene.add(contactRing);
@@ -227,6 +231,23 @@ export default function TownScene(props: Props) {
         camera.position.copy(focus).add(offset); camera.lookAt(focus);
         const right = new THREE.Vector2(23, 12).normalize();
         const forward = new THREE.Vector2(-12, 23).normalize();
+        // Tap or click the street to walk there; any direction key takes over.
+        let tapTarget: TownPoint | null = null, tapStuck = 0, tapStart: { id: number; x: number; y: number; at: number } | null = null;
+        const tapRay = new THREE.Raycaster(), tapNdc = new THREE.Vector2(), tapPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), tapHit = new THREE.Vector3();
+        renderer.domElement.addEventListener("pointerdown", event => {
+          tapStart = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() } : null;
+        }, { signal: abort.signal });
+        renderer.domElement.addEventListener("pointerup", event => {
+          const start = tapStart, settings = live.current; tapStart = null;
+          if (!start || start.id !== event.pointerId || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12 || performance.now() - start.at > 700) return;
+          if (settings.paused || settings.overview || settings.suspended || settings.conversationActorId) return;
+          const rect = renderer.domElement.getBoundingClientRect();
+          tapNdc.set((event.clientX - rect.left) / rect.width * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+          tapRay.setFromCamera(tapNdc, camera);
+          tapPlane.constant = -nav.height(position);
+          if (!tapRay.ray.intersectPlane(tapPlane, tapHit)) return;
+          tapTarget = [tapHit.x, -tapHit.z]; tapStuck = 0;
+        }, { signal: abort.signal });
         let previous = performance.now(), lastRender = previous, lastUpdate = 0, phase = 0, verticalSize = 22, viewShift = 0;
         const cadence = createRefreshCadence();
         const stats = { frames: 0, frameMs: [] as number[], drawCalls: 0, triangles: 0, renderer: "", assetSha256: manifest.asset.sha256, residentAssetSha256: residentManifest.asset.sha256 };
@@ -245,7 +266,7 @@ export default function TownScene(props: Props) {
         }
         // Read-only diagnostics are opt-in; no player position or engine mutation hook is exposed.
         if (diagnostics) {
-          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, residentWeather, umbrellaActors: umbrellas.holders(), interaction, playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
+          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, residentWeather, umbrellaActors: umbrellas.holders(), interaction, tapTarget: tapTarget ? [...tapTarget] : null, playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
         }
         let residentWeather: "clear" | "fog" | "rain" = "clear";
         live.current.onReady(data.destinations, {
@@ -283,11 +304,24 @@ export default function TownScene(props: Props) {
           const horizontal = Number(keys.has("d") || keys.has("arrowright")) - Number(keys.has("a") || keys.has("arrowleft"));
           const vertical = Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"));
           const direction = right.clone().multiplyScalar(horizontal).addScaledVector(forward, vertical);
-          if (direction.lengthSq() > 0) direction.normalize();
+          if (direction.lengthSq() > 0) { direction.normalize(); tapTarget = null; }
+          else if (settings.paused || settings.overview || settings.conversationActorId) tapTarget = null;
+          let tapDistance = Infinity;
+          if (tapTarget) {
+            tapDistance = Math.hypot(tapTarget[0] - position[0], tapTarget[1] - position[1]);
+            if (tapDistance < .3) tapTarget = null;
+            else direction.set((tapTarget[0] - position[0]) / tapDistance, (tapTarget[1] - position[1]) / tapDistance);
+          }
           const speed = settings.paused || settings.overview ? 0 : data.player.speed;
           const next = motion.constrainPlayer(position, nav.move(position, direction.x * speed * delta, direction.y * speed * delta));
           const moving = Math.hypot(next[0] - position[0], next[1] - position[1]) > .001;
           position = next;
+          if (tapTarget) {
+            // Walls slide the walker; give up once a few frames make no headway.
+            const progress = tapDistance - Math.hypot(tapTarget[0] - position[0], tapTarget[1] - position[1]);
+            tapStuck = progress > speed * delta * .2 ? 0 : tapStuck + 1;
+            if (tapStuck > 8) tapTarget = null;
+          }
           const closest = data.destinations.map(place => ({ place, distance: Math.hypot(place.entrance[0] - position[0], place.entrance[1] - position[1]) })).sort((a, b) => a.distance - b.distance)[0];
           const currentArea = data.destinations.find(place => place.id === areaId);
           const currentDistance = currentArea ? Math.hypot(currentArea.entrance[0] - position[0], currentArea.entrance[1] - position[1]) : Infinity;
@@ -309,6 +343,8 @@ export default function TownScene(props: Props) {
           ring.position.set(position[0], groundHeight + .065, -position[1]);
           lamp.position.set(position[0], 2, -position[1]); lamp.intensity = settings.lantern ? 16 + grade.glow * 10 : 0;
           marker.visible = !!settings.waypoint;
+          tapMark.visible = !!tapTarget;
+          if (tapTarget) tapMark.position.set(tapTarget[0], nav.height(tapTarget) + .03, -tapTarget[1]);
           if (settings.waypoint) marker.position.set(settings.waypoint[0], nav.height(settings.waypoint) + .025, -settings.waypoint[1]);
           const conversationActor = settings.conversationActorId ? people.get(settings.conversationActorId) : null;
           const talking = !!conversationActor?.visible;
@@ -392,7 +428,7 @@ export default function TownScene(props: Props) {
       renderer.domElement.removeEventListener("webglcontextlost", lost);
       residents?.dispose(); labels?.dispose();
       if (model) disposeModel(model);
-      ring.geometry.dispose(); ring.material.dispose(); marker.geometry.dispose(); marker.material.dispose();
+      ring.geometry.dispose(); ring.material.dispose(); marker.geometry.dispose(); marker.material.dispose(); tapMark.geometry.dispose(); tapMark.material.dispose();
       contactRing.geometry.dispose(); contactRing.material.dispose(); rain.dispose(); umbrellas.dispose();
       sun.shadow.dispose(); renderer.dispose(); renderer.domElement.remove();
     };

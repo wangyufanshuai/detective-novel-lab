@@ -22,7 +22,9 @@ export function TownNotebookEnd({ series, closedCases, finale, busy, onJournal, 
   useEffect(() => {
     const el = dialog.current;
     if (el && !el.open) el.showModal();
-    primary.current?.focus();
+    // Keyboard focus on the main action, but open at the top so the heading is read first on phones.
+    primary.current?.focus({ preventScroll: true });
+    el?.firstElementChild?.scrollTo(0, 0);
   }, []);
   const byOrdinal = new Map(closedCases.map(c => [c.ordinal, c]));
   const filed = series.cases.filter(c => c.state === "closed").length;
