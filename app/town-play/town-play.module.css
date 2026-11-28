@@ -551,7 +551,8 @@
   .interior .touchPad { bottom: 24px; }
 }
 @media (pointer: coarse) { .interior .touchPad { display: grid; } }
-@media (prefers-reduced-motion: reduce) { .interior, .interiorSlip { animation: none; } @media (max-width: 720px) {
+@media (prefers-reduced-motion: reduce) { .interior, .interiorSlip { animation: none; } }
+@media (max-width: 720px) {
   .interiorCard { grid-template-columns: 1fr auto; align-items: center; padding: 10px 12px; }
   .interiorCard > .eyebrow { display: none; }
   .interiorCard h2 { font-size: 16px; }

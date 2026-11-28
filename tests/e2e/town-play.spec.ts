@@ -197,6 +197,8 @@ test.describe("town-play", () => {
   });
 
   test("series deadline: final night, unfinished cases and reopening the recap", async ({ page }) => {
+    // Plays out three in-game days through the API; the save grows with each hour.
+    test.setTimeout(600_000);
     await startNotebook(page);
     await act(page, { kind: "arrive", sceneId: "books" });
     await act(page, { kind: "case-open" });
