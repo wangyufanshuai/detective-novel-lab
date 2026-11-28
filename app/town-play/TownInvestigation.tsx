@@ -59,7 +59,7 @@ export function TownCaseBook({ investigation: c, residents, disabled, command, i
         </div>
         <div className={styles.notebookCount}><span role="status">显示 {visibleClues.length} / {c.clues.length} 份已取得物证</span>{(clueQuery || cluePlace) && <button type="button" className={styles.textButton} onClick={() => { setClueQuery(""); setCluePlace(""); }}>清除物证筛选</button>}</div>
       </>}
-      {visibleClues.length ? <div className={styles.clueCards}>{visibleClues.map(e => <article key={e.id}><div><small>物证 {caseClueNumber(e.id, c.clues.indexOf(e) + 1)} · {placeNames[e.sceneId] ?? e.sceneId}</small><h4>{e.title}</h4></div><p>{e.description}</p></article>)}</div> : <p className={styles.caseEmpty}>{c.clues.length ? "没有符合筛选的物证。试试换一个词，或清除筛选。" : "先到店门前按 E，检查现场的物品和记录。"}</p>}
+      {visibleClues.length ? <div className={styles.clueCards}>{visibleClues.map(e => <article key={e.id}><div><small>物证 {caseClueNumber(e.id, c.clues.indexOf(e) + 1)} · {placeNames[e.sceneId] ?? e.sceneId}</small><h4>{e.title}</h4></div><p>{e.description}</p></article>)}</div> : <p className={styles.caseEmpty}>{c.clues.length ? "没有符合筛选的物证。试试换一个词，或清除筛选。" : "先到有数字标记的店门前，进去检查现场的物品和记录。"}</p>}
     </>}
     {tab === "testimony" && <>
       <p className={styles.quiet}>保留原话，也保留出示物证后的更正。记错与隐瞒需要分别判断。</p>

@@ -151,7 +151,7 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
     <section className={styles.boardFocus} aria-live="polite" aria-label="对照">
       {focusedPerson && <div className={styles.boardSighting}><p>{focusedPerson.sighting}。地点是目击记录，居民可能已经离开。</p>{focusedPerson.sceneId && onMark && <button type="button" className={styles.textButton} onClick={() => onMark(focusedPerson.sceneId!)} aria-label={`标记${focusedPerson.name}上次目击地点`}>标记目击地点 →</button>}</div>}
       {!pick && <p className={styles.quiet}>选中一个人或一件物证。红线是物证改正了说法，虚线是出示过但没有改变说法。</p>}
-      {pick && !focusLines.length && <p className={styles.quiet}>{pick.kind === "person" ? `还没有和${name(pick.id)}谈过。走到其所在地点，按 E 交谈。` : `还没有拿「${clueTitle(pick.id)}」核对任何人的说法。`}</p>}
+      {pick && !focusLines.length && <p className={styles.quiet}>{pick.kind === "person" ? `还没有和${name(pick.id)}谈过。走到其所在地点，上前交谈。` : `还没有拿「${clueTitle(pick.id)}」核对任何人的说法。`}</p>}
       {focusLines.map(l => <article key={l.id} data-corrected={l.corrected}>
         <small>{l.name}{l.evidenceId ? ` · 出示「${clueTitle(l.evidenceId) ?? "物证"}」` : " · 初次询问"}{l.corrected ? " · 说法已更正" : ""}</small>
         <p>{l.answer}</p>

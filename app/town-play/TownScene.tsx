@@ -10,6 +10,7 @@ import { createRefreshCadence } from "./frame-cadence";
 import { createResidentMotion, RESIDENT_RADIUS } from "./resident-motion";
 import { chooseTownInteraction, type TownInteraction } from "./town-interaction";
 import { clockHours, easeGrade, gradeAt } from "./town-lighting";
+import { createLampPools } from "./town-lamplight";
 import { createRain } from "./town-rain";
 import { createUmbrellas } from "./town-umbrellas";
 import { RESIDENT_MANIFEST_URL, TOWN_MANIFEST_URL, townAssetUrls, townDelivery } from "./town-assets";
@@ -131,6 +132,7 @@ export default function TownScene(props: Props) {
     let model: THREE.Group | null = null;
     let residents: ReturnType<typeof batchTownResidents> | null = null;
     let labels: ReturnType<typeof createWorldLabels> | null = null;
+    let lampPools: ReturnType<typeof createLampPools> | null = null;
     const query = new URLSearchParams(location.search);
     const diagnostics = query.get("diagnostics") === "1";
     // Visual-only preview of other hours; never touches the world clock.
@@ -152,6 +154,7 @@ export default function TownScene(props: Props) {
       townFog.color.copy(grade.fog); townFog.near = near; townFog.far = far; renderer.setClearColor(grade.fog);
       renderer.toneMappingExposure = grade.exposure;
       for (const material of glowMaterials) { material.emissive.copy(glowColor); material.emissiveIntensity = grade.glow * (material.name.startsWith("lamp") ? 2.2 : .9); }
+      lampPools?.setGlow(grade.glow);
       const shimmer = still ? .5 : (Math.sin(now / 900) + Math.sin(now / 370 + 1.3)) / 4 + .5;
       for (const material of waterMaterials) { material.emissive.copy(waterGlint); material.emissiveIntensity = (.05 + shimmer * .1) * (1 - grade.glow * .6); }
     }
@@ -218,6 +221,7 @@ export default function TownScene(props: Props) {
         const limbs = ["leg_left", "leg_right", "arm_left", "arm_right"].map(name => model?.getObjectByName("player_" + name));
         const rest = limbs.map(limb => limb?.rotation.clone());
         const nav = createTownNavigator(data);
+        lampPools = createLampPools(model, nav.height); scene.add(lampPools.object); lampPools.setGlow(grade.glow);
         labels = createWorldLabels(container!, data.destinations, { layer: styles.worldLabels, place: styles.placeSign, person: styles.personTag }, id => live.current.onMarkPlace(id));
         const motion = createResidentMotion(people, data);
         const encounter = createResidentEncounter(people);
@@ -266,7 +270,7 @@ export default function TownScene(props: Props) {
         }
         // Read-only diagnostics are opt-in; no player position or engine mutation hook is exposed.
         if (diagnostics) {
-          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, residentWeather, umbrellaActors: umbrellas.holders(), interaction, tapTarget: tapTarget ? [...tapTarget] : null, playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
+          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, residentWeather, umbrellaActors: umbrellas.holders(), interaction, lampPools: lampPools?.count ?? 0, tapTarget: tapTarget ? [...tapTarget] : null, playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
         }
         let residentWeather: "clear" | "fog" | "rain" = "clear";
         live.current.onReady(data.destinations, {
@@ -426,7 +430,7 @@ export default function TownScene(props: Props) {
     return () => {
       stopped = true; abort.abort(); cancelAnimationFrame(frame); observer.disconnect();
       renderer.domElement.removeEventListener("webglcontextlost", lost);
-      residents?.dispose(); labels?.dispose();
+      residents?.dispose(); labels?.dispose(); lampPools?.dispose();
       if (model) disposeModel(model);
       ring.geometry.dispose(); ring.material.dispose(); marker.geometry.dispose(); marker.material.dispose(); tapMark.geometry.dispose(); tapMark.material.dispose();
       contactRing.geometry.dispose(); contactRing.material.dispose(); rain.dispose(); umbrellas.dispose();
