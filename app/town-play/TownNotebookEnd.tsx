@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { TownCaseSeriesView, TownClosedCaseView } from "@/lib/town-play-contract";
+import type { TownCaseSeriesView, TownClosedCaseView, TownFinaleView } from "@/lib/town-play-contract";
 import styles from "./town-play.module.css";
 
 /** The notebook closes when its days are spent or every case is filed. */
@@ -10,10 +10,12 @@ export function notebookClosed(series: TownCaseSeriesView | null | undefined) {
 
 type Props = {
   series: TownCaseSeriesView; closedCases: TownClosedCaseView[]; busy: boolean;
+  /** Server recap once the window is spent: adds whether an unfinished case had a theory turned down. */
+  finale?: TownFinaleView | null;
   onJournal: () => void; onExport: () => void; onFresh: () => Promise<void>; onClose?: () => void;
 };
 
-export function TownNotebookEnd({ series, closedCases, busy, onJournal, onExport, onFresh, onClose }: Props) {
+export function TownNotebookEnd({ series, closedCases, finale, busy, onJournal, onExport, onFresh, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState(false);
@@ -27,6 +29,8 @@ export function TownNotebookEnd({ series, closedCases, busy, onJournal, onExport
   const all = filed === series.cases.length;
   const sum = (pick: (c: TownClosedCaseView) => number) => closedCases.reduce((n, c) => n + pick(c), 0);
   const days = [...new Set(series.cases.map(c => c.day))].sort((a, b) => a - b);
+  const verdicts = new Map(finale?.visible ? finale.cases.map(c => [c.ordinal, c.verdict]) : []);
+  const spent = series.minutesLeft <= 0;
   return <dialog ref={dialog} className={`${styles.finale} ${styles.notebookEnd}`} aria-labelledby="town-end-title" data-notebook-end={all ? "filed" : "spent"}
     onCancel={e => { e.preventDefault(); onClose?.(); }}>
     <div className={styles.finalePaper}>
@@ -40,14 +44,15 @@ export function TownNotebookEnd({ series, closedCases, busy, onJournal, onExport
         <div><dt>证词</dt><dd>{sum(c => c.testimony)}</dd></div>
         <div><dt>识破</dt><dd>{sum(c => c.corrections)}</dd></div>
       </dl>
-      <div className={styles.endDays}>{days.map(d => <section key={d} aria-label={`第 ${d} 天`}>
-        <span className={styles.eyebrow}>第 {d} 天</span>
+      <div className={styles.endDays} aria-label="每日案件回顾">{days.map(d => <section key={d} aria-label={`第 ${d} 天`}>
+        <span className={styles.eyebrow}>第 {d} 天 · 完成 {series.cases.filter(c => c.day === d && c.state === "closed").length} / {series.cases.filter(c => c.day === d).length} 宗</span>
         <ol>{series.cases.filter(c => c.day === d).map(c => {
           const done = byOrdinal.get(c.ordinal);
-          return <li key={c.ordinal} data-state={c.state}>
+          const rejected = !done && verdicts.get(c.ordinal) === "rejected";
+          return <li key={c.ordinal} data-state={c.state} data-status={c.state === "closed" ? "closed" : "unfinished"}>
             <small>{c.ordinal}</small>
             <strong>{done?.title ?? c.title ?? "未曾开启"}</strong>
-            {done ? <span>{`${done.person} · 物证 ${done.clues}/${done.totalClues}${done.corrections ? ` · 识破 ${done.corrections}` : ""}`}</span> : c.title && <span>{c.state === "active" ? "未结" : "未开启"}</span>}
+            {done ? <span>{`${done.person} · 物证 ${done.clues}/${done.totalClues}${done.corrections ? ` · 识破 ${done.corrections}` : ""}`}</span> : c.title && <span>{rejected ? "未结 · 推断未通过" : c.state === "active" ? "未结" : "未开启"}</span>}
           </li>;
         })}</ol>
       </section>)}</div>
@@ -63,7 +68,7 @@ export function TownNotebookEnd({ series, closedCases, busy, onJournal, onExport
             <button ref={primary} className={styles.primary} onClick={onJournal}>回看手记 →</button>
             <button className={styles.textButton} onClick={onExport}>导出手记 ↓</button>
             <button className={styles.textButton} onClick={() => setConfirming(true)}>开始新的河湾手记</button>
-            {onClose && <button className={styles.textButton} onClick={onClose}>继续在镇上走走</button>}
+            {onClose && <button className={styles.textButton} onClick={onClose}>{spent ? "返回小镇" : "继续在镇上走走"}</button>}
           </div>}
     </div>
   </dialog>;

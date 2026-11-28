@@ -13,6 +13,7 @@ import { executeTownArrival, TOWN_PLAY_TICK_POLICY, observeTownResidents, startT
 import type { WorldEvent, WorldState } from "@/packages/engine/src/world-types";
 import type { TownPlayCommand, TownPlayResult, TownPlayView, TownRestView, TownCaseSeriesView } from "@/lib/town-play-contract";
 import { executeTownInvestigation, projectTownInvestigation, projectTownCommission, projectClosedCases, projectCaseSeries, InvestigationError, type TownInvestigation } from "./riverbend-investigation";
+import { projectTownFinale } from "./riverbend-finale";
 import { CLASSIC_LIVING_ACTORS, CLASSIC_LIVING_ASSET_SHA256, CLASSIC_LIVING_PLACES, CLASSIC_LIVING_REVISION } from "@/lib/classic-living-contract";
 
 export class TownPlayError extends Error {
@@ -116,7 +117,11 @@ function seriesView(world: RuntimeWorld, session: Session): TownCaseSeriesView {
 function project(world: RuntimeWorld, session: Session): TownPlayView {
   const publicWorld = townExplorationPlayerView(world, session.binding, session.state, world.persistentRuntime);
   const life=world.persistentRuntime.residentLife;
-  return { ...publicWorld, assetSha256: session.binding.assetSha256, visitedSceneIds: [...session.visitedSceneIds], lastArrival: session.state.lastArrival ? { ...session.state.lastArrival } : undefined, investigation: projectTownInvestigation(world.id, publicWorld.sceneId, session.investigation), commission: session.binding.revision === RIVERBEND_WORLD_REVISION ? projectTownCommission(world.id, session.investigation, session.closedInvestigations, { day: world.persistentRuntime.currentDay, currentTime: world.persistentRuntime.currentTime }) : null, closedCases: projectClosedCases(world.id, session.closedInvestigations), series: session.binding.revision === RIVERBEND_WORLD_REVISION ? seriesView(world, session) : null, ...(session.binding.revision === RIVERBEND_WORLD_REVISION ? { rest: restPlan(world, session).view } : {}), ...(world.persistentRuntime.residentWork ? { residentWorkEnabled: true } : {}),
+  const investigation = projectTownInvestigation(world.id, publicWorld.sceneId, session.investigation);
+  const closedCases = projectClosedCases(world.id, session.closedInvestigations);
+  const series = session.binding.revision === RIVERBEND_WORLD_REVISION ? seriesView(world, session) : null;
+  const finale = series ? projectTownFinale(series, closedCases, investigation) : null;
+  return { ...publicWorld, assetSha256: session.binding.assetSha256, visitedSceneIds: [...session.visitedSceneIds], lastArrival: session.state.lastArrival ? { ...session.state.lastArrival } : undefined, investigation, commission: series && !finale?.visible ? projectTownCommission(world.id, session.investigation, session.closedInvestigations, { day: world.persistentRuntime.currentDay, currentTime: world.persistentRuntime.currentTime }) : null, closedCases, series, finale, ...(series ? { rest: restPlan(world, session).view } : {}), ...(world.persistentRuntime.residentWork ? { residentWorkEnabled: true } : {}),
     ...(life?{residentLife:{schema:life.schema,elapsedMinutes:(world.persistentRuntime.tick-life.startedAtTick)*world.persistentRuntime.tickIntervalMinutes,remainingMinutes:Math.max(0,(life.endTick-world.persistentRuntime.tick)*world.persistentRuntime.tickIntervalMinutes),plannerMode:life.planner.mode,proposalCount:life.planner.proposals.length,modelCalls:life.planner.providerBudget.used?null:0 as const,modelAttemptsReserved:life.planner.providerBudget.used}}:{}), };
 }
 
@@ -231,7 +236,9 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
         if (!person?.work || person.work.status !== "working" || !world.persistentRuntime.dailyRoutine) throw new TownPlayError("NOT_WORKING_HERE", "请走到正在工作的居民身边。", 409);
         world.persistentRuntime.dailyRoutine.holds[command.npcId] = { untilTick: world.persistentRuntime.tick + 1, reason: "访客请居民暂时停下工作" };
       }
-      const steps = command.kind === "wait" ? command.minutes / world.persistentRuntime.tickIntervalMinutes : 1;
+      const requested = command.kind === "wait" ? command.minutes / world.persistentRuntime.tickIntervalMinutes : 1;
+      const remaining = world.persistentRuntime.maxTicks - world.persistentRuntime.tick;
+      const steps = command.kind === "wait" && session.binding.revision === RIVERBEND_WORLD_REVISION ? Math.min(requested, remaining) : requested;
       if (!Number.isSafeInteger(steps) || steps < 1 || steps > 60 || world.persistentRuntime.tick + steps > world.persistentRuntime.maxTicks) throw new TownPlayError("DAY_COMPLETE", "这段小镇日程已经结束，手记已保存。", 409);
       const result = advancePersistentTownTick(world, liveEvents, { ...TOWN_PLAY_TICK_POLICY, steps, status: "paused" });
       nextWorld = { ...result.world, persistentRuntime: result.runtime };

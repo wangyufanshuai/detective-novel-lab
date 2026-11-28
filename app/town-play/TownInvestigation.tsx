@@ -118,7 +118,7 @@ export function commissionHint(commission: TownCommissionView) {
 
 /** Eyebrow for the next case: taken now, or on a later morning. */
 export function commissionLabel(commission: TownCommissionView) {
-  return commission.opensOnDay ? `下一宗 · 第 ${commission.opensOnDay} 天早上` : `新委托 · ${commission.ordinal}`;
+  return commission.opensOnDay ? `下一宗 · ${commission.ordinal} · 第 ${commission.opensOnDay} 天早上` : `新委托 · ${commission.ordinal}`;
 }
 
 export function caseNextStep(c: TownCaseView | null, commission?: TownCommissionView | null) {

@@ -7,13 +7,13 @@ const ENDPOINT = "/api/v1/town-play";
 const PENDING_KEY = "detective-town:riverbend-pending:v1";
 type Pending = { sessionId: string; command: TownPlayCommand };
 class RequestFailure extends Error {
-  constructor(message: string, public status: number) { super(message); }
+  constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 const failureMessage = (error: unknown, fallback: string) => error instanceof RequestFailure ? error.message : fallback;
 async function request(endpoint: string, body?: unknown): Promise<TownPlayResult | { view: null; replayed: false }> {
   const response = await fetch(endpoint, { method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
   const value = await response.json();
-  if (!response.ok || !value.ok) throw new RequestFailure(value.error?.message || "手记暂时未能保存，请稍后重试。", response.status);
+  if (!response.ok || !value.ok) throw new RequestFailure(value.error?.message || "手记暂时未能保存，请稍后重试。", response.status, value.error?.code);
   return value.data;
 }
 
@@ -101,7 +101,10 @@ export function useTownWorld(options: { endpoint?: string; pendingKey?: string; 
       }
       keepPending(null); return true;
     } catch (error) {
-      if (error instanceof RequestFailure && error.status >= 400 && error.status < 500) { keepPending(null); setStatus("error"); }
+      if (error instanceof RequestFailure && error.status >= 400 && error.status < 500) {
+        keepPending(null);
+        if (!["INVESTIGATION_ACTION", "DAY_COMPLETE", "REST_CLOSED"].includes(error.code ?? "")) setStatus("error");
+      }
       setMessage(failureMessage(error, "这次行动尚未确认保存。请重试；小镇不会重复计算这一步的时间。"));
       return false;
     } finally { locked.current = false; setBusy(false); }

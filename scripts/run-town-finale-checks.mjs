@@ -1,0 +1,70 @@
+// End-of-days projection and spoiler boundary checks for the ten-case Riverbend run.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createNoirTestLoader } from "./noir-player-test-loader.mjs";
+
+const root = process.cwd();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "town-finale-"));
+process.env.DATABASE_URL = path.join(dir, "isolated.db");
+const { load } = createNoirTestLoader(root);
+const { projectTownFinale } = load("lib/world/riverbend-finale.ts");
+const { startTownPlay, readTownPlay, commandTownPlay } = load("lib/world/town-exploration-store.ts");
+const { worldRepository, closeDatabase } = load("lib/world/repository.ts");
+const { withPrivateWorldAccess } = load("lib/world/private-world-access.ts");
+
+const series = {
+  cases: [
+    { ordinal: "第一宗", day: 1, state: "closed", title: "已结的案子" },
+    { ordinal: "第二宗", day: 1, state: "active", title: "正在调查" },
+    { ordinal: "第三宗", day: 2, state: "later" },
+  ],
+  minutesLeft: 0,
+  endsAt: { day: 4, time: "08:00" },
+};
+const closedCases = [{ id: "closed-1", ordinal: "第一宗", title: "已结的案子", person: "已知居民" }];
+const projection = projectTownFinale(series, closedCases, { ordinal: "第二宗", solved: false, lastTheory: { culpritId: "private-pick" } });
+assert.equal(projection.visible, true, "expiry makes the finale visible");
+assert.deepEqual(projection.daily, [{ day: 1, total: 2, completed: 1 }, { day: 2, total: 1, completed: 0 }]);
+assert.deepEqual(projection.cases[0], { ordinal: "第一宗", day: 1, status: "closed", verdict: "accepted", title: "已结的案子", person: "已知居民" });
+assert.deepEqual(projection.cases[1], { ordinal: "第二宗", day: 1, status: "unfinished", verdict: "rejected", title: "正在调查" });
+assert.deepEqual(projection.cases[2], { ordinal: "第三宗", day: 2, status: "unfinished", verdict: "unsubmitted" }, "untaken cases have no title or culprit");
+assert(!JSON.stringify(projection).includes("private-pick"), "finale projection does not carry a rejected accusation");
+
+const started = startTownPlay();
+assert.deepEqual(started.result.view.finale, { visible: false }, "new play does not send recap data");
+assert.deepEqual(started.result.view.series.cases.map(item => item.ordinal),
+  ["第一宗", "第二宗", "第三宗", "第四宗", "第五宗", "第六宗", "第七宗", "第八宗", "第九宗", "第十宗"],
+  "authored ordinals must follow actual commission order");
+const completeSeries = { ...started.result.view.series, minutesLeft: 0, cases: started.result.view.series.cases.map(item => ({ ...item, state: "closed" })) };
+const allClosed = projectTownFinale(completeSeries, [], { ordinal: "第十宗", solved: true, resolution: { person: "最后一宗的已知居民" } });
+assert.equal(allClosed.completed, 10);
+assert.equal(allClosed.cases.at(-1).person, "最后一宗的已知居民");
+withPrivateWorldAccess(started.result.view.worldId, () => {
+  const world = worldRepository.getWorld(started.result.view.worldId);
+  world.persistentRuntime.tick = world.persistentRuntime.maxTicks - 1;
+  world.persistentRuntime.dailyRoutine.lastTick = world.persistentRuntime.tick;
+  world.persistentRuntime.currentDay = 4;
+  world.persistentRuntime.currentTime = "07:55";
+  world.day = 4;
+  world.currentTime = "07:55";
+  worldRepository.saveWorld(world);
+});
+const before = readTownPlay(started.credentials);
+assert.deepEqual(before.finale, { visible: false });
+assert.equal(before.series.minutesLeft, 5);
+const wait = { kind: "wait", minutes: 15, actionId: "final-five", expectedSessionRevision: before.revision, expectedWorldRevision: before.worldRevision };
+const expired = commandTownPlay(started.credentials, wait).view;
+assert.equal(expired.time, "08:00");
+assert.equal(expired.series.minutesLeft, 0);
+assert.equal(expired.commission, null);
+assert.equal(commandTownPlay(started.credentials, wait).replayed, true);
+assert.deepEqual(readTownPlay(started.credentials).finale, expired.finale);
+assert.equal(expired.finale.visible, true, "store exposes the finale after the play window");
+assert.deepEqual(expired.finale.endsAt, { day: 4, time: "08:00" });
+assert.equal(expired.finale.cases.length, 10);
+assert.deepEqual(expired.finale.daily.map(item => item.total), [3, 4, 3]);
+assert(expired.finale.cases.filter(item => item.status === "unfinished").every(item => !item.person), "unfinished cases never expose a culprit");
+closeDatabase();
+console.log(JSON.stringify({ passed: true, checks: ["spoiler-safe-projection", "daily-recap", "initially-hidden", "last-five-minute-wait", "day-four-expiry", "ten-case-completion", "expiry-replay"], completed: expired.finale.completed, total: expired.finale.total }));

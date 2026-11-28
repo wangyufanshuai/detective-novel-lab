@@ -8,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function TownPlayPage() {
-  return <><TownAssetPreload /><TownPlayClient /></>;
+  return <>
+    <link rel="stylesheet" href="/fonts/noir/riverbend-welcome.css" precedence="riverbend" />
+    <TownAssetPreload />
+    <TownPlayClient />
+  </>;
 }

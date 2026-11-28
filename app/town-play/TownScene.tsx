@@ -18,6 +18,7 @@ import { createResidentEncounter } from "./resident-encounter";
 import { createWorldLabels, type TownEmote, type TownPlaceTag } from "./world-labels";
 import styles from "./town-play.module.css";
 import type { TownPlayView } from "@/lib/town-play-contract";
+import { THICK_FOG, WET } from "@/packages/engine/src/riverbend-weather";
 
 export interface TownSnapshot {
   position: TownPoint;
@@ -244,8 +245,9 @@ export default function TownScene(props: Props) {
         }
         // Read-only diagnostics are opt-in; no player position or engine mutation hook is exposed.
         if (diagnostics) {
-          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, interaction, playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
+          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, residentWeather, umbrellaActors: umbrellas.holders(), interaction, playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
         }
+        let residentWeather: "clear" | "fog" | "rain" = "clear";
         live.current.onReady(data.destinations, {
           capture: () => {
             if (stopped) return null;
@@ -327,6 +329,10 @@ export default function TownScene(props: Props) {
           if (Math.abs(viewShift) > .0001) camera.setViewOffset(container!.clientWidth, container!.clientHeight, 0, container!.clientHeight * viewShift, container!.clientWidth, container!.clientHeight);
           else camera.clearViewOffset();
           camera.updateProjectionMatrix();
+          const hours = clockHours(clockOverride ?? settings.worldView?.time);
+          forcedWeather(weatherAt(settings.worldView?.day, hours, targetWeather));
+          // Coarse label for fog-limited name tags and diagnostics; motion reads the eased values.
+          residentWeather = targetWeather.rain >= WET ? "rain" : targetWeather.fog > THICK_FOG ? "fog" : "clear";
           motion.weather(weather.rain, weather.fog, umbrellas.open);
           motion.update(delta, position, settings.paused || settings.overview, reducedMotion.matches);
           encounter.update(settings.conversationActorId, position, delta, reducedMotion.matches);
@@ -338,9 +344,7 @@ export default function TownScene(props: Props) {
           const highlighted = talking ? conversationActor : !settings.paused && !settings.overview && interaction?.kind === "resident" ? people.get(interaction.person.actorId) : null;
           contactRing.visible = !!highlighted?.visible;
           if (highlighted?.visible) contactRing.position.set(highlighted.position.x, highlighted.position.y + .07, highlighted.position.z);
-          const hours = clockHours(clockOverride ?? settings.worldView?.time);
           gradeAt(hours, targetGrade);
-          forcedWeather(weatherAt(settings.worldView?.day, hours, targetWeather));
           easeWeather(weather, targetWeather, reducedMotion.matches ? 1 : 1 - Math.exp(-delta * .8));
           weatherGrade(targetGrade, weather);
           easeGrade(grade, targetGrade, reducedMotion.matches ? 1 : 1 - Math.exp(-delta * 1.5));
@@ -356,7 +360,7 @@ export default function TownScene(props: Props) {
           if (!settings.overview) for (const person of settings.worldView?.residents ?? []) {
             const actor = person.visibility === "observed" ? people.get(person.actorId) : undefined;
             const distance = actor?.visible ? Math.hypot(actor.position.x - position[0], actor.position.z + position[1]) : Infinity;
-            if (!actor || distance > 8) continue;
+            if (!actor || (actor !== highlighted && distance > (residentWeather === "fog" ? 5 : 8))) continue;
             const emote = talking && actor === conversationActor ? (settings.emotes[person.actorId] === "shock" ? "shock" : "talk") : settings.emotes[person.actorId];
             persons.push({ actorId: person.actorId, name: person.name, role: person.role, position: actor.position, active: actor === highlighted, distance, ...(emote ? { emote } : {}) });
           }

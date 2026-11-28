@@ -159,7 +159,7 @@ export function createResidentMotion(people: Map<string, THREE.Object3D>, data: 
     return next;
   }
   function weather(rain: number, fog: number, umbrella: number) { air.rain = rain; air.fog = fog; air.umbrella = umbrella; }
-  const actors = () => [...locals].map(([actorId, local]) => ({ object: local.actor, seed: Number(actorId.slice(-2)) || 1 }));
+  const actors = () => [...locals].map(([actorId, local]) => ({ id: actorId, object: local.actor, seed: Number(actorId.slice(-2)) || 1 }));
   return { reconcile, update, constrainPlayer, weather, actors,
     snapshot: () => [...locals].map(([actorId, local]) => ({ actorId, sceneId: local.sceneId, position: [...local.position], walking: local.walking, path: local.path.map(point => [...point]), jointAngles: [...local.joints].map(([name, joint]) => ({ name, x: joint.object.rotation.x, y: joint.object.rotation.y })) })),
   };

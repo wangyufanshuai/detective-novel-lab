@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { WET } from "@/packages/engine/src/riverbend-weather";
 
 /** Muted cloth colours; each resident keeps the same one. */
 const CLOTH = ["#2f4a5a", "#6b2f2a", "#3c4a32", "#1f2629", "#7a5a2e", "#4a3c5a", "#5a6468", "#8a3d34"];
@@ -41,16 +42,20 @@ export function createUmbrellas(max: number) {
   // Colours exist before the first draw so the shader is built with them.
   for (let i = 0; i < max; i++) mesh.setColorAt(i, color.set(CLOTH[0]));
   let open = 0;
+  const holding: string[] = [];
   return {
     object: mesh,
     /** True once the canopy is up enough for an arm to hold it. */
     get open() { return open; },
-    update(delta: number, rain: number, actors: Array<{ object: THREE.Object3D; seed: number }>, reducedMotion: boolean) {
-      const target = rain > .32 ? 1 : 0;
+    /** Actors holding an umbrella this frame (diagnostics). */
+    holders: () => [...holding],
+    update(delta: number, rain: number, actors: Array<{ id: string; object: THREE.Object3D; seed: number }>, reducedMotion: boolean) {
+      const target = rain >= WET ? 1 : 0;
       open = reducedMotion ? target : open + (target - open) * Math.min(1, delta * 2.4);
+      holding.length = 0;
       if (open < .02) { mesh.count = 0; return; }
       let n = 0;
-      for (const { object, seed } of actors) {
+      for (const { id, object, seed } of actors) {
         if (!object.visible || n >= max) continue;
         object.updateWorldMatrix(true, false);
         // Canopies spread as they open; the shaft never shrinks below the hand.
@@ -58,7 +63,7 @@ export function createUmbrellas(max: number) {
         out.multiplyMatrices(object.matrixWorld, hold).scale(scale);
         mesh.setMatrixAt(n, out);
         mesh.setColorAt(n, color.set(CLOTH[seed % CLOTH.length]));
-        n++;
+        holding.push(id); n++;
       }
       mesh.count = n;
       mesh.instanceMatrix.needsUpdate = true;

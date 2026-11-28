@@ -10,7 +10,7 @@ export const SILENT_TOWER_BELL: CasePack = {
   premise: "第三天清晨，钟楼没有报时，警务所却准备张贴‘已校准’的开门告示。车站和邮局的标准钟都比钟楼快七分钟。",
   publicCaseFile: "钟楼校时册写着已完成校准，检修层却少了一张待更换零件便笺。请核对车站、咖啡馆和警务所的时间来源，找出谁改动了公共记录。",
   question: "谁把钟楼未完成的校准写成了已完成", verdict: "{person}把钟楼未完成的校准写成了已完成",
-  commission: { hook: "钟楼没有报时", detail: "警务所的公开告示写着钟楼已经校准，车站标准钟却快了七分钟。第 3 天早晨到警务所或车站领取调查手记。", openAt: ["police", "station"], refusal: "请到警务所或车站领取钟楼校时记录的调查手记。" },
+  commission: { hook: "钟楼没有报时", detail: "警务所的公开告示写着钟楼已经校准，车站标准钟却快了七分钟。请到警务所或车站领取调查手记。", openAt: ["police", "station"], refusal: "请到警务所或车站领取钟楼校时记录的调查手记。" },
   after: "borrowed-bridge-seal", day: 2, window: { from: "05:20", to: "07:45" }, ids: { clue: "rb6-clue", search: "rb6-search" },
   historyTag: "riverbend-authored-history", historyNote: "第 3 天钟楼校时册与标准钟记录。", timelineSource: "原创第 3 天公共校时记录案事实 v1",
   culpritId: HAN, witnessId: XU, suspectIds: [HAN, LU, XU, JIANG],
