@@ -5,12 +5,13 @@ import path from "node:path";
 const root = process.cwd();
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const engine = read("packages/engine/src/persistent-town.ts");
+const engineTypes = read("packages/engine/src/town/persistent-town-types.ts");
 const route = read("app/api/v1/query/town/brief/route.ts");
 const townRuntime = read("app/api/v1/_town-runtime.ts");
 const playerRuntimeRoute = read("app/api/v1/query/town/runtime/route.ts");
 const playerCandidatesRoute = read("app/api/v1/query/town/candidates/route.ts");
-const playerStartRoute = read("app/api/v1/command/town/runtime/start/route.ts");
-const playerStepRoute = read("app/api/v1/command/town/runtime/step/route.ts");
+const playerStartRoute = read("app/api/v1/command/town/runtime/start/handler.ts");
+const playerStepRoute = read("app/api/v1/command/town/runtime/step/handler.ts");
 const playerExtractRoute = read("app/api/v1/command/town/case/extract/route.ts");
 const playerWorldPackSelectRoute = read("app/api/v1/command/player/world-pack/select/route.ts");
 const campaignLaunchHook = read("app/hooks/useCampaignLaunchActions.ts");
@@ -30,7 +31,7 @@ const projectionSection = projectionStart >= 0 ? townRuntime.slice(projectionSta
 const safePlayerRoutes = [playerRuntimeRoute, playerCandidatesRoute, playerStartRoute, playerStepRoute, playerExtractRoute];
 
 const checks = [
-  ["revision-in-brief", engine.includes("revision: string") && engine.includes("revision: `${world.seed}:${activeRuntime.tick}`")],
+  ["revision-in-brief", /type TownSituationBrief = \{[^}]*revision: string/.test(engineTypes) && engine.includes("revision: `${world.seed}:${activeRuntime.tick}`")],
   ["projection-schema", engine.includes('city-pulse.world-projection.v1')],
   ["projection-spoiler-safe", engine.includes("buildCityPulseWorldProjection") && engine.includes("signals: brief.recentSignals")],
   ["brief-route-returns-projection", route.includes("projection: buildCityPulseWorldProjection")],

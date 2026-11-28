@@ -1,0 +1,15 @@
+import { POST as exportCommand } from "../export/handler";
+import { POST as selectCommand } from "../select/handler";
+import { POST as validateCommand } from "../validate/handler";
+import { fail } from "@/app/api/v1/_utils";
+
+export async function POST(request: Request, context: { params: Promise<{ operation: string }> }) {
+  const { operation } = await context.params;
+  switch (operation) {
+    case "export": return exportCommand(request);
+    case "select": return selectCommand(request);
+    case "validate": return validateCommand(request);
+    default:
+      return fail("NOT_FOUND", "Unknown town world-pack operation", 404);
+  }
+}

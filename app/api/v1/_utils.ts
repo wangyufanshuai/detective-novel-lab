@@ -4,6 +4,7 @@ import { ADMIN_RUNTIME_SURFACE, PLAYER_RUNTIME_SURFACE, adminSurfaceAuth, adminS
 
 export type ApiErrorCode =
   | "BAD_REQUEST"
+  | "NOT_FOUND"
   | "WORLD_NOT_FOUND"
   | "CASE_NOT_FOUND"
   | "CASE_NOT_PLAYABLE"

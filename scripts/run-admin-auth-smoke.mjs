@@ -45,6 +45,31 @@ try {
   assert.equal(authorizedPause.response.status, 200, "admin runtime command accepts configured token");
   assert.equal(authorizedPause.response.headers.get("x-runtime-surface"), "admin");
 
+  const groups = {
+    agent: ["benchmark", "case-extract", "commit", "intervene", "package-export", "population-flow", "propose", "review"],
+    runtime: ["pause", "reset", "start", "step"],
+    "run-job": ["cancel", "resume", "start", "tick"],
+    "map-pack": ["export", "import", "validate"],
+    "scenario-pack": ["export", "import", "validate"],
+    "world-pack": ["export", "select", "validate"]
+  };
+  for (const [group, operations] of Object.entries(groups)) {
+    const base = `/api/v1/command/town/${group}`;
+    for (const operation of operations) {
+      const endpoint = `${base}/${operation}`;
+      const playerCommand = group === "runtime" && ["start", "step"].includes(operation);
+      const denied = await request(server.baseUrl, endpoint, {});
+      assert.equal(denied.response.status, playerCommand ? 400 : 401, endpoint);
+      assert.equal(denied.json.error.code, playerCommand ? "BAD_REQUEST" : "ADMIN_UNAUTHORIZED", endpoint);
+      const authenticated = await request(server.baseUrl, endpoint, {}, { "x-runtime-admin-token": token });
+      assert.equal(authenticated.response.status, 400, endpoint);
+      assert.equal(authenticated.json.error.code, "BAD_REQUEST", endpoint);
+    }
+    const unknown = await request(server.baseUrl, `${base}/unknown-command`, {}, { "x-runtime-admin-token": token });
+    assert.equal(unknown.response.status, 404, base);
+    assert.equal(unknown.json.error.code, "NOT_FOUND", base);
+  }
+
   const protectedAudit = await fetch(`${server.baseUrl}/api/v1/query/admin/audit?limit=25`, { headers: { "x-runtime-admin-token": token } });
   const protectedAuditJson = await protectedAudit.json();
   assert.equal(protectedAudit.status, 200, "authorized operator can read audit events");
@@ -84,7 +109,7 @@ try {
     await unconfiguredServer?.cleanup();
   }
 
-  console.log(JSON.stringify({ ok: true, suite: "admin-auth-smoke", checks: ["unauthorized-admin-401", "invalid-admin-403", "rotating-token", "proxy-session", "authorized-admin-surface", "player-compatibility", "admin-runtime-guard", "protected-audit-query", "metrics-alert-signal", "audit-without-secrets", "unconfigured-admin-fail-closed"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, suite: "admin-auth-smoke", checks: ["unauthorized-admin-401", "invalid-admin-403", "rotating-token", "proxy-session", "authorized-admin-surface", "player-compatibility", "admin-runtime-guard", "grouped-command-urls", "unknown-command-404", "protected-audit-query", "metrics-alert-signal", "audit-without-secrets", "unconfigured-admin-fail-closed"] }, null, 2));
 } finally {
   await server?.cleanup();
 }

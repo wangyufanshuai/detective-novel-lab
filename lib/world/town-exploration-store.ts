@@ -12,7 +12,7 @@ import { chooseResidentWork, residentDecisionProviderFromEnv, type ResidentDecis
 import { executeTownArrival, TOWN_PLAY_TICK_POLICY, observeTownResidents, startTownExploration, townExplorationPlayerView, validateTownExplorationBinding, type TownExplorationBinding, type TownExplorationState } from "@/packages/engine/src/town-exploration";
 import type { WorldEvent, WorldState } from "@/packages/engine/src/world-types";
 import type { TownPlayCommand, TownPlayResult, TownPlayView, TownRestView, TownCaseSeriesView } from "@/lib/town-play-contract";
-import { executeTownInvestigation, projectTownInvestigation, projectTownCommission, projectClosedCases, projectCaseSeries, InvestigationError, type TownInvestigation } from "./riverbend-investigation";
+import { executeTownInvestigation, projectTownInvestigation, projectTownCommission, projectClosedCases, projectCaseSeries, syncTownCaseDestinations, InvestigationError, type TownInvestigation } from "./riverbend-investigation";
 import { CLASSIC_LIVING_ACTORS, CLASSIC_LIVING_ASSET_SHA256, CLASSIC_LIVING_PLACES, CLASSIC_LIVING_REVISION } from "@/lib/classic-living-contract";
 
 export class TownPlayError extends Error {
@@ -81,6 +81,7 @@ function normalizeLoadedWorld(world: RuntimeWorld, session: Session) {
   // tick policy carried up to 30 full-world copies. Drop them on next action.
   if (world.persistentRuntime.snapshots?.length) world.persistentRuntime.snapshots = [];
   world.persistentRuntime.maxTicks = playWindowTicks(world, session);
+  if (session.binding.revision === RIVERBEND_WORLD_REVISION) syncTownCaseDestinations(world, session.investigation);
 }
 
 /** One-day Riverbend saves get the full play window; never shortens a run. */
@@ -244,6 +245,9 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
         const sceneId = session.binding.places.find(p => p.locationId === session.state.locationId)!.sceneId;
         const action = executeTownInvestigation({ world, sceneId, observedNpcIds: visible, ownerId: credentials.id, ref: session.investigation, closed: session.closedInvestigations, command, events });
         const actingWorld = action.world as RuntimeWorld;
+        if (command.kind === "case-open" || command.kind === "case-search" || command.kind === "case-submit") {
+          syncTownCaseDestinations(actingWorld, action.ref);
+        }
         if ((command.kind === "case-question" || command.kind === "case-challenge") && actingWorld.persistentRuntime.dailyRoutine) actingWorld.persistentRuntime.dailyRoutine.holds[command.characterId] = { untilTick: actingWorld.persistentRuntime.tick + 1, reason: "访客正在当面核对案情" };
         const result = advancePersistentTownTick(actingWorld, liveEvents, { ...TOWN_PLAY_TICK_POLICY, steps: 1, status: "paused" });
         nextWorld = { ...result.world, persistentRuntime: result.runtime };

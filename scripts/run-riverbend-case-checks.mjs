@@ -88,6 +88,7 @@ try {
   const accepted = act({ kind: "case-submit", theory });
   assert(view.investigation.solved); assert.equal(view.investigation.resolution.person, "许知微"); assert.equal(view.investigation.resolution.ending.length, 3);
   assert.equal(view.investigation.resolution.timeline.length, 17);
+  assert.equal(privateSnapshot().world.persistentRuntime.dailyRoutine.caseDestinations, undefined, "A solved case kept residents on duty");
   const stable = structuredClone(view);
   repository.closeDatabase();
   assert.deepEqual(readTownPlay(credentials), stable);
@@ -101,6 +102,49 @@ try {
   const eventIds = owner => withPrivateWorldAccess(owner, () => repository.worldRepository.getEvents(owner).map(e => e.id));
   assert(!eventIds(view.worldId).some(id => eventIds(secondArrival.view.worldId).includes(id)));
   check("same-seed-separate-worlds-do-not-collide-or-overwrite");
+
+  // Open a separate notebook after the station custodian has gone home.
+  const late = second.credentials;
+  let lateView = secondArrival.view;
+  const lateCommand = input => ({ ...input, actionId: `late-${++n}`, expectedSessionRevision: lateView.revision, expectedWorldRevision: lateView.worldRevision });
+  const lateAct = input => { lateView = commandTownPlay(late, lateCommand(input)).view; };
+  const lateRuntime = () => withPrivateWorldAccess(lateView.worldId, () => repository.worldRepository.getWorld(lateView.worldId).persistentRuntime);
+  const custodian = "rb-gu-yuanshan";
+  const location = () => lateRuntime().agentStates.find(agent => agent.npcId === custodian).locationId;
+  const present = () => lateView.residents.some(person => person.npcId === custodian && person.visibility === "observed");
+  while (lateView.time < "20:00") lateAct({ kind: "wait", minutes: 60 });
+  assert.equal(location(), "house-north-c");
+  lateAct({ kind: "case-open" });
+  assert.notEqual(location(), "station", "Opening the case teleported the custodian");
+  // Emulate a notebook saved by a release that never persisted a case schedule.
+  withPrivateWorldAccess(lateView.worldId, () => {
+    const oldWorld = repository.worldRepository.getWorld(lateView.worldId);
+    delete oldWorld.persistentRuntime.dailyRoutine.caseDestinations;
+    repository.worldRepository.saveWorld(oldWorld);
+  });
+  lateAct({ kind: "arrive", sceneId: "station" });
+  const cabinet = { kind: "case-search", targetId: "rb-search-7" };
+  assert.equal(present(), false, "The station custodian was observed before he could walk there");
+  assert.throws(() => commandTownPlay(late, lateCommand(cabinet)), error => error.code === "INVESTIGATION_ACTION");
+  lateAct({ kind: "wait", minutes: 15 });
+  assert(present(), "The active case did not bring the off-shift custodian back to the station");
+  const ready = structuredClone(lateView);
+  repository.closeDatabase();
+  assert.deepEqual(readTownPlay(late), ready);
+  const searchLate = lateCommand(cabinet);
+  lateView = commandTownPlay(late, searchLate).view;
+  assert(lateView.investigation.clues.some(clue => clue.id === "rb-clue-07"));
+  assert.deepEqual(commandTownPlay(late, searchLate), { view: lateView, replayed: true });
+  assert.deepEqual(readTownPlay(credentials), stable, "A case appointment affected another notebook");
+  assert(!JSON.stringify(lateView).includes("caseDestinations"), "The private case schedule was serialized to the client");
+  lateAct({ kind: "arrive", sceneId: "inn" });
+  lateAct({ kind: "rest" });
+  assert.equal(`${lateView.day} ${lateView.time}`, "2 08:00");
+  assert.equal(location(), "house-north-c", "The active case prevented the custodian from going home overnight");
+  lateAct({ kind: "arrive", sceneId: "station" });
+  lateAct({ kind: "wait", minutes: 15 });
+  assert(present(), "The unresolved case did not resume its day-time witness schedule");
+  check("late-case-custodian-road-travel-durable-retry-isolation-and-overnight");
 
   // Case two: offered only after case one closes, opened only at its own places,
   // with its own misleading tool and a witness who lies without being guilty.
@@ -200,9 +244,11 @@ try {
   fail({ kind: "case-open" });
   check("third-case-specific-proof-innocent-lie-private-projection-and-durable-finale");
 
-  const files = ["packages/engine/src/riverbend-case.ts", "packages/engine/src/case-pack.ts", "packages/engine/src/cases/seventh-minute.ts", "packages/engine/src/cases/borrowed-chisel.ts", "packages/engine/src/cases/missing-farewell-page.ts", "packages/engine/src/riverbend-world.ts", "packages/engine/src/persistent-town.ts", "packages/engine/src/types.ts", "packages/engine/src/validators.ts", "packages/engine/src/world-analysis.ts", "lib/world/riverbend-investigation.ts", "lib/world/town-exploration-store.ts", "lib/town-play-contract.ts", "scripts/run-riverbend-case-checks.mjs"];
+  const files = ["packages/engine/src/riverbend-case.ts", "packages/engine/src/case-pack.ts", "packages/engine/src/cases/seventh-minute.ts", "packages/engine/src/cases/borrowed-chisel.ts", "packages/engine/src/cases/missing-farewell-page.ts", "packages/engine/src/riverbend-world.ts", "packages/engine/src/town/daily-routine.ts", "packages/engine/src/persistent-town.ts", "packages/engine/src/types.ts", "packages/engine/src/validators.ts", "packages/engine/src/world-analysis.ts", "lib/world/riverbend-investigation.ts", "lib/world/town-exploration-store.ts", "lib/town-play-contract.ts", "scripts/run-riverbend-case-checks.mjs"];
   const report = { schema: "riverbend-case-checks.v1", status: "passed", createdAt: new Date().toISOString(), scope: "original authored case and owned SQLite commands; browser and literary review not performed by this script", checks, finishedTime: view.time, sources: Object.fromEntries(files.map(file => [file, crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")])) };
   fs.writeFileSync(path.join(run, "report.json"), JSON.stringify(report, null, 2));
-  fs.writeFileSync("docs/3d-town/riverbend-v1/case-review.json", JSON.stringify(report, null, 2));
+  const review = "docs/3d-town/riverbend-v1/case-review.json";
+  fs.mkdirSync(path.dirname(review), { recursive: true });
+  fs.writeFileSync(review, JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ status: report.status, checks, report: path.join(run, "report.json") }, null, 2));
 } finally { repository.closeDatabase(); }

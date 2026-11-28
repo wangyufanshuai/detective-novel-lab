@@ -276,6 +276,12 @@ try {
   });
   assert.equal(rolledBack.runtime.tick, diff.from.tick, "rollback restores runtime tick");
   assert.equal(rolledBack.snapshot.id, from, "rollback returns selected snapshot");
+  const rolledBackAgain = await request("/api/v1/command/town/snapshot/rollback", {
+    method: "POST",
+    body: JSON.stringify({ worldId, snapshotId: from })
+  });
+  assert.equal(rolledBackAgain.runtime.tick, rolledBack.runtime.tick);
+  assert.equal(rolledBackAgain.runtime.commandRevision, rolledBack.runtime.commandRevision + 1, "rollback advances the persisted revision even when restoring the same tick");
 
   const reviewBundle = await request(`/api/v1/query/town/review/export?worldId=${encodeURIComponent(worldId)}&scenarioId=api-smoke-scenario&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&format=markdown&includeBenchmark=true`);
   assert.equal(reviewBundle.bundle.scenario.id, "api-smoke-scenario", "review export binds to the selected scenario");

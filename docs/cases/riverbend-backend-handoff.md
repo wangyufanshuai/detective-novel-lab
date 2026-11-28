@@ -4,19 +4,17 @@
 
 ## 让案件相关居民到场
 
-服务端目前从 `riverbend-world.ts` 的日常日程取目标，`town/daily-routine.ts` 按道路和耗时推进居民。玩家只会在同地点看到已抵达且未在途的居民。询问、证词核对和需要保管人到场的搜查都依赖这个状态。前端遇见提示可以继续使用这套公开投影。
+领案后，案件安排每天 08:00 至 23:00 生效。保管人去需要当面核对的搜查点；同一人有多处待查时，按手记顺序前往第一处。可询问的居民优先留在本案场景里的日常工作地点，无匹配地点时去案件首个场景。结案后立即恢复日常日程。未结案的安排过夜暂停，次晨继续。
 
-- 为当前案件给指定证人和保管人设置可验证的到场窗口。地点取自案件里玩家能前往的场景，窗口留出道路行程和搜查时间。证人选择和案发前历史继续由案件数据负责。
-- 一份安排只作用于所属存档和当前案件。用既有道路推进抵达，结案或窗口结束后恢复日常目标。重试同一个命令、刷新或读旧存档都要保持一致。玩家只收到当面目击与既有的上次目击数据。
-- 先验证顾远山在车站的两个必需搜查点。《第七分钟》需要他共同清点寄存物，《撕下的那一页》需要他翻开旧时刻册。随后核对十宗的所有必需证词和物证。回归应覆盖开案较晚、跨天、雾雨窗口、在途、多个存档隔离，以及结案后日程恢复。
+安排由服务端从当前存档的案件和冻结脚本恢复。改换目的地时，居民先走完当前路段。玩家只能在抵达且同场时询问、核对证词或请保管人协助搜查。雾雨继续独立决定线索能否取得。安排不包含真凶、历史行踪或证词文本。
 
-验收运行 `node scripts/check-cases.mjs`、`node scripts/run-town-crossday-checks.mjs` 和 `node scripts/run-riverbend-case-checks.mjs`。另加一个真实存档用例，验证相关居民先按路抵达，再能在正确地点接受询问或解锁搜查。
+居民日程回归通过 `node scripts/check-cases.mjs`、`node scripts/run-town-crossday-checks.mjs` 和 `node scripts/run-riverbend-case-checks.mjs`。后者覆盖顾远山晚间回车站、旧存档恢复、动作重放、另一本手记的隔离以及收工过夜。
 
 ## API 路由收拢
 
-`scripts/run-performance-budget.mjs` 统计的是 `app/api` 下的 `route.ts` 文件。B 线当前 143 个，预算为 125 个。可以选六个已有的命令组，分别以原路径下的 `[operation]/route.ts` 和明确的操作白名单承接同组请求，让调用方继续使用原 URL。
+六个命令组各由一个 `[operation]/route.ts` 分派，原有 25 条 POST URL 继续进入各自的处理函数。
 
-| `/api/v1/command/town/` 下的组 | 现有文件 | 合并后 |
+| `/api/v1/command/town/` 下的组 | 原路由文件 | 现路由文件 |
 | --- | ---: | ---: |
 | `agent` | 8 | 1 |
 | `runtime` | 4 | 1 |
@@ -25,7 +23,9 @@
 | `scenario-pack` | 3 | 1 |
 | `world-pack` | 3 | 1 |
 
-这六组若全部收拢，预计减少 19 个文件，剩 124 个。保留各操作现有的请求体、响应、权限和幂等键。特别是 `runtime` 同时包含玩家操作和管理操作，每个处理函数继续执行自己的鉴权和投影。未知操作应返回 404。优先保留原有测试的请求 URL，再补未知操作和无权限调用的回归，并在生产构建中跑 HTTP 冒烟及 `node scripts/run-performance-budget.mjs`。
+性能预算实测为 124 个 `route.ts`，上限为 125 个。未知 POST 操作返回 404。使用生产构建运行 `node scripts/run-admin-auth-smoke.mjs` 验证六组 URL 和权限，再用 `node scripts/run-town-runtime-idempotency-tests.mjs`、`node scripts/run-agent-control-api-smoke.mjs` 验证重试和版本冲突。
+
+场景运行和快照回滚在写回时沿用本次请求读到的存档版本。生产构建通过 `node scripts/run-scenario-runner-api-smoke.mjs`，包括实验分支运行和连续两次回滚同一快照。
 
 ## 开新分支前
 
