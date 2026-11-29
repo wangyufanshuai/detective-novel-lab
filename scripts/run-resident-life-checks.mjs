@@ -22,7 +22,11 @@ function assertSources(world,events){
   for(const change of world.persistentRuntime.residentLife.relationshipChanges){const e=index.get(change.eventId);assert(e?.tags.includes('life_completed')&&e.tags.includes('socialize'));assert(e.actorIds.includes(change.from)&&e.actorIds.includes(change.to));assert(change.after>=change.before&&change.after<=10);}
 }
 
-const legacy=fixture('legacy');assert(!legacy.persistentRuntime.residentLife&&legacy.persistentRuntime.maxTicks===288);
+const legacy=fixture('legacy');
+// The current Riverbend factory creates a three-day runtime. Lower the fixture
+// explicitly so this block continues to represent a pre-three-day saved world.
+legacy.persistentRuntime.maxTicks=288;
+assert(!legacy.persistentRuntime.residentLife&&legacy.persistentRuntime.maxTicks===288);
 const normalized=normalizePersistentTownRuntime(legacy,[],legacy.persistentRuntime);assert(!normalized.residentLife);
 const upgraded=life.enableTownResidentLife(legacy,legacy.persistentRuntime);assert.equal(upgraded.endTick,864);
 assert.equal(life.enableTownResidentLife(legacy,legacy.persistentRuntime),upgraded);assert.equal(legacy.persistentRuntime.maxTicks,864);
