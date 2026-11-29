@@ -195,7 +195,8 @@
     "qa:v10-distribution": "node scripts/run-v10-distribution-smoke.mjs",
     "qa:v10-docker": "node scripts/run-v10-docker-smoke.mjs --optional",
     "release:v10-evidence": "node scripts/run-v10-release-evidence.mjs",
-    "backup:sqlite": "node scripts/backup-sqlite.mjs"
+    "backup:sqlite": "node scripts/backup-sqlite.mjs",
+    "test:production-smoke": "node scripts/run-production-smoke.mjs"
   },
   "dependencies": {
     "@react-three/drei": "10.7.9",

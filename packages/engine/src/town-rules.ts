@@ -665,26 +665,26 @@ export function createTownRuleRuntimeState(world: WorldState, tick = 0): TownRul
 }
 
 export function ensureTownRuleRuntimeState(world: WorldState, runtime: PersistentTownRuntime & { ruleState?: TownRuleRuntimeState }) {
-  runtime.ruleState ||= createTownRuleRuntimeState(world, runtime.tick || 0);
-  const fallback = createDefaultTownRuleCatalog(world, runtime.tick || 0);
-  runtime.ruleState.evidenceChain ||= { items: [], updatedAtTick: runtime.tick || 0 };
-  runtime.ruleState.evidenceRules ||= fallback.evidenceRules || DEFAULT_EVIDENCE_RULES;
-  runtime.ruleState.institutionDecisions ||= [];
-  runtime.ruleState.catalogLongActionDefinitions ||= fallback.longActionDefinitions.map((entry) => ({
-    ...entry,
-    resourceCosts: { ...entry.resourceCosts },
-    institutionDeltas: Object.fromEntries(Object.entries(entry.institutionDeltas).map(([id, delta]) => [id, { ...delta }])),
-    publicOpinionDelta: { ...entry.publicOpinionDelta }
-  }));
-  runtime.ruleState.resourceLedger ||= Object.fromEntries(
-    fallback.resources.map((item) => [item.kind, {
+  const state = runtime.ruleState ??= createTownRuleRuntimeState(world, runtime.tick || 0);
+  state.evidenceChain ||= { items: [], updatedAtTick: runtime.tick || 0 };
+  state.institutionDecisions ||= [];
+  if (!state.evidenceRules || !state.catalogLongActionDefinitions || !state.resourceLedger) {
+    const fallback = createDefaultTownRuleCatalog(world, runtime.tick || 0);
+    state.evidenceRules ||= fallback.evidenceRules || DEFAULT_EVIDENCE_RULES;
+    state.catalogLongActionDefinitions ||= fallback.longActionDefinitions.map(entry => ({
+      ...entry,
+      resourceCosts: { ...entry.resourceCosts },
+      institutionDeltas: Object.fromEntries(Object.entries(entry.institutionDeltas).map(([id, delta]) => [id, { ...delta }])),
+      publicOpinionDelta: { ...entry.publicOpinionDelta }
+    }));
+    state.resourceLedger ||= Object.fromEntries(fallback.resources.map(item => [item.kind, {
       available: item.value,
       reserved: 0,
       spentThisRun: 0,
       pressure: item.pressure
-    }])
-  ) as TownResourceLedger;
-  return runtime.ruleState;
+    }])) as TownResourceLedger;
+  }
+  return state;
 }
 
 function makeLongAction(input: LongActionContext, kind: LongActionKind, durationTicks: number): LongActionInstance {

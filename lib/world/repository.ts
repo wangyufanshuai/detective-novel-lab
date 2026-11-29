@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { decodeWorldSave, encodeRiverbendWorldSave } from "./riverbend-save-codec";
 import { assertBoundRecordWrite, assertWorldWrite, canAccessWorld, hasPrivateWorldRegistry } from "./private-world-access.ts";
 import type {
   PackageCatalogDetail,
@@ -553,9 +554,9 @@ export const worldRepository = {
     return input.world;
   },
 
-  saveWorldBundleIfRuntimeRevision(input: { world: WorldState; events?: WorldEvent[]; activeCase?: CaseFromLog | null; expectedRevision: number }) {
+  saveWorldBundleIfRuntimeRevision(input: { world: WorldState; events?: WorldEvent[]; activeCase?: CaseFromLog | null; expectedRevision: number; compactRiverbend?: boolean }) {
     const db = getDb();
-    const saveBundle = db.transaction(({ world, events = [], activeCase = null, expectedRevision }: { world: WorldState; events?: WorldEvent[]; activeCase?: CaseFromLog | null; expectedRevision: number }) => {
+    const saveBundle = db.transaction(({ world, events = [], activeCase = null, expectedRevision, compactRiverbend }: typeof input) => {
       assertWorldWrite(db, world.id);
       for (const event of events) assertBoundRecordWrite(db, "world_events", event.id, event.worldId);
       if (activeCase) assertBoundRecordWrite(db, "cases", activeCase.id, activeCase.worldId);
@@ -567,7 +568,7 @@ export const worldRepository = {
            and coalesce(json_extract(data, '$.persistentRuntime.commandRevision'), 0) = @expectedRevision`
       ).run({
         id: world.id,
-        data: JSON.stringify(world),
+        data: compactRiverbend ? encodeRiverbendWorldSave(world) : JSON.stringify(world),
         updatedAt: world.updatedAt,
         expectedRevision
       });
@@ -693,7 +694,7 @@ export const worldRepository = {
   getWorld(id: string) {
     if (!canAccessWorld(getDb(), id)) return null;
     const row = getDb().prepare("select id, data from worlds where id = ?").get(id) as Row | undefined;
-    return parseData<WorldState>(row);
+    return row ? decodeWorldSave(row.data) : null;
   },
 
   listWorlds() {

@@ -975,6 +975,30 @@ function pressureForNpc(pressures: SocialPressure[], npcId: string) {
   return pressures.filter((pressure) => pressure.npcId === npcId).reduce((sum, pressure) => sum + pressure.score, 0);
 }
 
+// A tick index reuses each resident's append-only memory list across ticks
+// in one advance. Keep the original first-seen ordering of known facts.
+const indexedMemoryFacts = new WeakMap<MemoryRecord[], {
+  length: number; risk: number; eventIds: Set<string>; recent: string[];
+}>();
+
+function summarizeAgentMemory(memories: MemoryRecord[]) {
+  let facts = indexedMemoryFacts.get(memories);
+  if (!facts) {
+    facts = { length: 0, risk: 0, eventIds: new Set(), recent: [] };
+    indexedMemoryFacts.set(memories, facts);
+  }
+  for (let i = facts.length; i < memories.length; i++) {
+    const { kind, eventId } = memories[i];
+    if (kind === "secret" || kind === "rumor") facts.risk++;
+    if (facts.eventIds.has(eventId)) continue;
+    facts.eventIds.add(eventId);
+    facts.recent.push(eventId);
+    if (facts.recent.length > 20) facts.recent.shift();
+  }
+  facts.length = memories.length;
+  return facts;
+}
+
 function deriveNpcAgentStateIndexed(
   world: WorldState,
   npc: NPCProfile,
@@ -983,11 +1007,11 @@ function deriveNpcAgentStateIndexed(
   index?: TownTickIndex
 ): NpcAgentState {
   const pressures = index?.socialPressures || computeSocialPressures(world, events);
-  const remembered = memoriesForNpc(world.memories || [], npc.id, index);
+  const remembered = summarizeAgentMemory(memoriesForNpc(world.memories || [], npc.id, index));
   const currentTime = runtime?.currentTime || world.currentTime || "08:00";
   const existing = runtime?.agentStates.find((state) => state.npcId === npc.id);
   const pressure = pressureForNpc(pressures, npc.id) || relationshipRisk(npc);
-  const secretRisk = remembered.filter((memory) => memory.kind === "secret" || memory.kind === "rumor").length + Math.min(8, pressure);
+  const secretRisk = remembered.risk + Math.min(8, pressure);
   const locationId = existing?.locationId || locationForNpc(npc, currentTime);
   const resources = existing?.resources?.length ? existing.resources : npc.skills.map((skill) => `skill:${skill}`);
   const recentConsequence = runtime?.consequences?.find((item) => item.npcId === npc.id);
@@ -1004,7 +1028,7 @@ function deriveNpcAgentStateIndexed(
           secretRisk >= 8 ? "avoid witnesses" : "observe public events",
           pressure >= 6 ? "resolve pressure source" : "preserve routine"
         ],
-    knownFactIds: Array.from(new Set([...remembered.map((memory) => memory.eventId), ...(existing?.knownFactIds || [])])).slice(-20),
+    knownFactIds: [...remembered.recent, ...new Set((existing?.knownFactIds || []).filter(id => !remembered.eventIds.has(id)))].slice(-20),
     relationshipPressure: pressure,
     secretRisk,
     resources,
@@ -3177,6 +3201,8 @@ function selectRiskChainEvents(events: WorldEvent[], pressure: SocialPressure, i
     fallbackEvidenceByLocationId.set(item.locationId, locationItems);
   }
   const evidenceQuality = (event: WorldEvent) => {
+    const cached = index?.evidenceQualityByEventId.get(event.id);
+    if (cached !== undefined) return cached;
     const evidence = Array.from(new Map([
       ...(index?.evidenceByEventId.get(event.id) || []),
       ...(index?.evidenceByLocationId.get(event.locationId) || []),
@@ -3186,19 +3212,23 @@ function selectRiskChainEvents(events: WorldEvent[], pressure: SocialPressure, i
     const strong = evidence.some((item) => item.provenance === "strong" && item.integrity >= 55);
     const reviewable = evidence.some((item) => item.provenance !== "weak" && item.integrity >= 45);
     const sourceBacked = event.tags.includes("source_backed") || event.tags.includes("persistent-source-backed");
-    return (strong ? 100 : 0) + (reviewable ? 20 : 0) + (sourceBacked ? 5 : 0) + (event.type === "forensic_clue" ? 10 : 0);
+    const score = (strong ? 100 : 0) + (reviewable ? 20 : 0) + (sourceBacked ? 5 : 0) + (event.type === "forensic_clue" ? 10 : 0);
+    index?.evidenceQualityByEventId.set(event.id, score);
+    return score;
   };
   const related = relatedSource
     // Routine output is not automatically investigative evidence. A later
     // investigation must explicitly establish any connection to a case.
     .filter(event => event.type !== "work")
-    .sort((a, b) => {
-      const qualityDelta = evidenceQuality(b) - evidenceQuality(a);
-      if (qualityDelta) return qualityDelta;
-      const aMinute = index?.eventMinuteById.get(a.id) ?? eventMinuteValue(a);
-      const bMinute = index?.eventMinuteById.get(b.id) ?? eventMinuteValue(b);
-      return aMinute - bMinute || a.id.localeCompare(b.id);
-    });
+    // Evidence quality walks provenance lists. Score each event once, keeping
+    // the same ordering and tie breaks as the full comparator.
+    .map(event => ({
+      event,
+      quality: evidenceQuality(event),
+      minute: index?.eventMinuteById.get(event.id) ?? eventMinuteValue(event)
+    }))
+    .sort((a, b) => b.quality - a.quality || a.minute - b.minute || a.event.id.localeCompare(b.event.id))
+    .map(({ event }) => event);
   const stageOrder = ["motive", "means", "opportunity", "cover-up", "memory", "exclusion", "context"];
   const selected: WorldEvent[] = [];
   for (const stage of stageOrder) {
@@ -3729,7 +3759,12 @@ function validateCaseCandidateIndexed(
   const hasOpportunity = completeness.opportunity || sourceEvents.some((event) => event.tags.includes("opportunity_window") || event.locationId);
   const hasCoverUp = completeness["cover-up"] || sourceEvents.some((event) => event.tags.includes("cover_up") || event.tags.includes("staging") || event.type === "destroy_evidence");
   const observationBackedMemory = (observationSupport.direct + observationSupport.deduced + observationSupport.sameLocation) > 0 && observationSupport.supportScore >= 55;
-  const memoryScopedTestimony = (completeness.memory || candidate.memoryIds.length > 0 || observationBackedMemory) && confidence.supportScore >= 55 && candidate.memoryIds.every((id) => (world.memories || []).some((memory) => memory.id === id));
+  const memories = world.memories || [];
+  const indexedMemoryCount = index?.indexedMemoryCount ?? 0;
+  const newMemories = () => indexedMemoryCount ? memories.slice(indexedMemoryCount) : memories;
+  const memoryScopedTestimony = (completeness.memory || candidate.memoryIds.length > 0 || observationBackedMemory)
+    && confidence.supportScore >= 55
+    && candidate.memoryIds.every(id => index?.memoryIds.has(id) || newMemories().some(memory => memory.id === id));
   const hasObservationExclusion = (runtime?.eventObservations || []).some((observation) =>
     candidate.riskChainEventIds.includes(observation.eventId) &&
     (observation.kind === "alibi" || observation.kind === "exclusion") &&
@@ -4832,16 +4867,11 @@ function selectCaseIndexEvents(
   for (const trigger of runtime.triggeredCases || []) {
     referencedIds.add(trigger.eventId);
   }
-  const relevantPairs = new Set([
-    ...(runtime.longChainLedger || []).map((entry) => `${entry.culpritId}->${entry.victimId}`),
-    ...(runtime.triggeredCases || []).map((trigger) => `${trigger.culpritId}->${trigger.victimId}`)
-  ]);
+  const relevantPeople = new Set([...(runtime.longChainLedger || []), ...(runtime.triggeredCases || [])]
+    .flatMap(({ culpritId, victimId }) => [culpritId, victimId]));
   for (const observation of runtime.eventObservations || []) {
-    const observerPair = [...relevantPairs].some((pair) => pair.startsWith(`${observation.observerNpcId}->`) || pair.endsWith(`->${observation.observerNpcId}`));
-    const subjectPair = observation.subjectNpcId
-      ? [...relevantPairs].some((pair) => pair.startsWith(`${observation.subjectNpcId}->`) || pair.endsWith(`->${observation.subjectNpcId}`))
-      : false;
-    if (observerPair || subjectPair) referencedIds.add(observation.eventId);
+    if (relevantPeople.has(observation.observerNpcId) ||
+      (observation.subjectNpcId && relevantPeople.has(observation.subjectNpcId))) referencedIds.add(observation.eventId);
   }
   return allEvents.filter((event) => tailIds.has(event.id) || referencedIds.has(event.id));
 }
@@ -5502,6 +5532,7 @@ export function advancePersistentTownTick(
     memoryIndex = {
       memoryByNpcId: context.index.memoryByNpcId,
       memoryByEventId: context.index.memoryByEventId,
+      memoryIds: context.index.memoryIds,
       indexedMemoryCount: context.index.indexedMemoryCount
     };
     completedSteps += 1;

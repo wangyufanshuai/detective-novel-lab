@@ -1,4 +1,4 @@
-import { POST as interrogate } from "@/app/api/investigation/interrogate/route";
+import { POST as interrogate } from "@/app/api/investigation/interrogate/handler";
 import { errorResponse, fail, playerOk, type ApiErrorCode } from "@/app/api/v1/_utils";
 
 // Keep the v1 envelope while sharing validation and atomic persistence with

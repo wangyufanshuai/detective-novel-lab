@@ -2,6 +2,20 @@ import type { townExplorationPlayerView, TownExplorationState } from "@/packages
 import type { PlayerTheory } from "@/packages/engine/src/types";
 import type { TownObservedMotion } from "@/packages/engine/src/town/observed-passages";
 
+export type TownCasePersonView = {
+  npcId: string;
+  name: string;
+  role: string;
+  kinds: ("witness" | "keeper")[];
+  /** Current scene only when this player can see the resident. */
+  sceneId: string | null;
+  /** Public case appointment, including when the resident is off screen. */
+  headingSceneId: string | null;
+  /** The player can see this resident at the assigned scene. */
+  present: boolean;
+  resumesAt?: "08:00";
+};
+
 export type TownCaseView = {
   id: string; revision: string; ordinal: string; question: string; title: string; premise: string; brief: string; solved: boolean;
   suspects: Array<{ id: string; name: string; role: string }>;
@@ -12,6 +26,7 @@ export type TownCaseView = {
   conversations: Array<{ id: string; characterId: string; name: string; question: string; answer: string; evidenceId?: string; corrected: boolean }>;
   questionedIds: string[];
   interviewableIds?: string[];
+  casePeople?: TownCasePersonView[];
   message?: string;
   lastTheory?: PlayerTheory;
   resolution?: { person: string; headline: string; motive: string; method: string; timeline: Array<{ time: string; event: string }>; ending: string[] };

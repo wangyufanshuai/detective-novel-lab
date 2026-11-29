@@ -6,9 +6,12 @@ import { RIVERBEND_CASES, riverbendCasePack, type RiverbendCaseScript } from "@/
 import { detectContradictionHit, makeRuleBoundInterrogation, submitWorldTheory, updateTestimonyWithContradiction } from "@/packages/engine/src/world-case";
 import { isPlayerTheoryInput } from "@/packages/engine/src/judgement";
 import { certifyPlayableCase } from "@/packages/engine/src/route-certificate";
+import { townCaseDutyActive } from "@/packages/engine/src/town/daily-routine";
+import { townAbsoluteMinute } from "@/packages/engine/src/town/resident-work";
+import type { TownExplorationBinding } from "@/packages/engine/src/town-exploration";
 import type { PersistentTownRuntime } from "@/packages/engine/src/persistent-town";
 import type { WorldState, PlayerSession, CaseFromLog, WorldEvent } from "@/packages/engine/src/world-types";
-import type { TownCaseAction, TownCaseView, TownCommissionView, TownClosedCaseView, TownCaseSeriesView } from "@/lib/town-play-contract";
+import type { TownCaseAction, TownCasePersonView, TownCaseView, TownPlayView, TownCommissionView, TownClosedCaseView, TownCaseSeriesView } from "@/lib/town-play-contract";
 import { worldRepository as repo } from "./repository";
 
 /** This reference and frozen dialogue live only inside the owned private save.
@@ -29,35 +32,59 @@ function authoredEvidence(pack: CasePack, evidenceId: string) {
   return pack.evidence.find(e => `${pack.ids.clue}-${String(e.n).padStart(2, "0")}` === evidenceId);
 }
 
-/** Rebuild from the owned case and frozen script, including saves from before
- * case duty existed. The runtime consumes destinations via the road schedule. */
-export function syncTownCaseDestinations(world: WorldState & { persistentRuntime: PersistentTownRuntime }, ref?: TownInvestigation) {
-  const routine = world.persistentRuntime.dailyRoutine;
-  if (!routine?.enabled) return;
-  delete routine.caseDestinations;
-  if (!ref) return;
-  const { c, session } = ownedRecords(world.id, ref);
-  if (session.judgement?.accepted) return;
+type RuntimeWorld = WorldState & { persistentRuntime: PersistentTownRuntime };
 
+function caseDuties(world: WorldState, ref: TownInvestigation, found: ReadonlySet<string>) {
   const pack = packOf(ref);
-  const found = new Set(session.discoveredEvidenceIds);
-  const destinations: Record<string, string> = {};
-  for (const npc of world.npcs) {
-    if (!Object.hasOwn(ref.script.statements, npc.id)) continue;
-    // Keep regular work as the meeting place where it is part of the case.
-    destinations[npc.id] = [npc.schedule["08:00"], npc.schedule["12:00"], npc.schedule["16:00"]]
-      .find(locationId => pack.scenes.includes(locationId)) ?? pack.scenes[0];
-  }
   const custodians = new Map<string, typeof ref.script.targets>();
   for (const target of ref.script.targets) {
     const npcId = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
     if (npcId) custodians.set(npcId, [...(custodians.get(npcId) ?? []), target]);
   }
-  for (const [npcId, targets] of custodians) {
-    const target = targets.find(item => !found.has(item.evidenceId)) ?? targets.at(-1)!;
-    destinations[npcId] = target.sceneId;
-  }
-  routine.caseDestinations = destinations;
+  return world.npcs.flatMap(npc => {
+    const witness = Object.hasOwn(ref.script.statements, npc.id);
+    const targets = custodians.get(npc.id);
+    if (!witness && !targets) return [];
+    const target = targets?.find(item => !found.has(item.evidenceId)) ?? targets?.at(-1);
+    const homeScene = [npc.schedule["08:00"], npc.schedule["12:00"], npc.schedule["16:00"]]
+      .find(locationId => pack.scenes.includes(locationId)) ?? pack.scenes[0];
+    return [{ npc, witness, keeper: !!targets, locationId: target?.sceneId ?? homeScene }];
+  });
+}
+
+/** Rebuild from the owning notebook, including saves from before case duty existed. */
+export function syncTownCaseDestinations(world: RuntimeWorld, ref?: TownInvestigation) {
+  const routine = world.persistentRuntime.dailyRoutine;
+  if (!routine?.enabled) return;
+  delete routine.caseDestinations;
+  if (!ref) return;
+  const { session } = ownedRecords(world.id, ref);
+  if (session.judgement?.accepted) return;
+  routine.caseDestinations = Object.fromEntries(caseDuties(world, ref, new Set(session.discoveredEvidenceIds))
+    .map(({ npc, locationId }) => [npc.id, locationId]));
+}
+
+type CasePeopleContext = {
+  binding: TownExplorationBinding;
+  residents: TownPlayView["residents"];
+};
+
+function projectCasePeople(world: RuntimeWorld, ref: TownInvestigation, found: ReadonlySet<string>, context: CasePeopleContext): TownCasePersonView[] {
+  const enabled = world.persistentRuntime.dailyRoutine?.enabled === true;
+  const active = enabled && townCaseDutyActive(townAbsoluteMinute(world.persistentRuntime));
+  const observed = new Map(context.residents.filter(person => person.visibility === "observed").map(person => [person.npcId, person.sceneId]));
+  return caseDuties(world, ref, found).map(({ npc, witness, keeper, locationId }) => {
+    const kinds: TownCasePersonView["kinds"] = [];
+    if (witness) kinds.push("witness");
+    if (keeper) kinds.push("keeper");
+    const sceneId = observed.get(npc.id) ?? null;
+    const headingSceneId = active ? context.binding.places.find(place => place.locationId === locationId)?.sceneId ?? null : null;
+    return {
+      npcId: npc.id, name: npc.name, role: npc.role, kinds, sceneId, headingSceneId,
+      present: sceneId !== null && sceneId === headingSceneId,
+      ...(enabled && !active ? { resumesAt: "08:00" } : {})
+    };
+  });
 }
 
 /** The next authored case in line: none while one is still open. It may not be
@@ -104,9 +131,9 @@ export function projectClosedCases(worldId: string, closed: TownInvestigation[] 
 
 /** Explicit player whitelist. Even a rejected submission never returns the
  * engine's scores, missing private clue IDs, source graph or memory IDs. */
-export function projectTownInvestigation(worldId: string, sceneId: string | null, ref?: TownInvestigation): TownCaseView | null {
+export function projectTownInvestigation(world: RuntimeWorld, sceneId: string | null, ref?: TownInvestigation, people?: CasePeopleContext): TownCaseView | null {
   if (!ref) return null;
-  const { c, session } = ownedRecords(worldId, ref);
+  const { c, session } = ownedRecords(world.id, ref);
   const pack = packOf(ref);
   const found = new Set(session.discoveredEvidenceIds), solved = session.judgement?.accepted === true;
   const name = (id: string) => c.deductionCase.characters.find(p => p.id === id)?.name || "居民";
@@ -119,6 +146,7 @@ export function projectTownInvestigation(worldId: string, sceneId: string | null
     conversations: session.interrogationLog.map(l => ({ id: l.id, characterId: l.characterId, name: name(l.characterId), question: l.question, answer: l.answer, ...(l.evidenceId ? { evidenceId: l.evidenceId } : {}), corrected: l.challenge?.hit === true })),
     questionedIds: [...new Set(session.interrogationLog.filter(l => !l.evidenceId).map(l => l.characterId))],
     ...(!solved ? { interviewableIds: Object.keys(ref.script.statements) } : {}),
+    ...(!solved && people ? { casePeople: projectCasePeople(world, ref, found, people) } : {}),
     ...(session.judgement ? { message: solved ? "证词、时间与物证已相互印证，案件归档。" : "这份结论还不能归档。请核对动机、手法、时间与排除依据，并当面核对有冲突的证词。" } : {}),
     ...(session.submittedTheory ? { lastTheory: structuredClone(session.submittedTheory) } : {}),
     ...(solved ? { resolution: { person: name(c.deductionCase.truth.culpritId), headline: pack.verdict.replace("{person}", name(c.deductionCase.truth.culpritId)), motive: c.deductionCase.truth.motive, method: c.deductionCase.truth.method, timeline: c.deductionCase.truth.trueTimeline.map(t => ({ time: t.time, event: t.event })).sort((a, b) => a.time.localeCompare(b.time)), ending: [...ref.script.ending] } } : {})

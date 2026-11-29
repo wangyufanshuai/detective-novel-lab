@@ -18,9 +18,13 @@ export type TownDailyRoutine = {
 };
 
 /** Unfinished interviews resume after breakfast, including on later days. */
-export function townCaseDutyLocation(routine: TownDailyRoutine | undefined, npcId: string, absoluteMinute: number) {
+export function townCaseDutyActive(absoluteMinute: number) {
   const minute = absoluteMinute % 1440;
-  return minute >= 8 * 60 && minute < 23 * 60 ? routine?.caseDestinations?.[npcId] : undefined;
+  return minute >= 8 * 60 && minute < 23 * 60;
+}
+
+export function townCaseDutyLocation(routine: TownDailyRoutine | undefined, npcId: string, absoluteMinute: number) {
+  return townCaseDutyActive(absoluteMinute) ? routine?.caseDestinations?.[npcId] : undefined;
 }
 
 export function townScheduleTarget(npc: NPCProfile, absoluteMinute: number) {
