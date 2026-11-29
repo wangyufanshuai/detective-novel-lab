@@ -2,6 +2,7 @@
 //
 //   node scripts/check-cases.mjs              rules + series + auto-playthrough of every case
 //   node scripts/check-cases.mjs --no-play    rules and series only (seconds)
+//   node scripts/check-cases.mjs --diagnose --repeat=2  capture per-case memory and SQLite diagnostics
 //   node scripts/check-cases.mjs --reference  rewrite docs/cases/riverbend-world-reference.md
 //
 // Exit code 0 means every case is valid, consistent with the others, and can be
@@ -9,12 +10,14 @@
 // See docs/cases/CASE-AUTHORING.md.
 import fs from "node:fs";
 import path from "node:path";
+import { getHeapStatistics } from "node:v8";
 import { createNoirTestLoader } from "./noir-player-test-loader.mjs";
 
 const args = new Set(process.argv.slice(2));
 const root = process.cwd();
-const run = fs.mkdtempSync(path.join(root, "outputs", "check-cases-"));
-process.env.DATABASE_URL = path.join(run, "isolated.db");
+const diagnose = args.has("--diagnose");
+const repetitions = Number([...args].find(arg => arg.startsWith("--repeat="))?.split("=")[1] ?? 1);
+if (!Number.isSafeInteger(repetitions) || repetitions < 1) throw new Error("--repeat requires a positive integer");
 const { load } = createNoirTestLoader(root);
 const { createRiverbendWorld, RIVERBEND_PLAY_DAYS, RIVERBEND_VISITABLE_SCENES } = load("packages/engine/src/riverbend-world.ts");
 const { RIVERBEND_CASES } = load("packages/engine/src/riverbend-case.ts");
@@ -142,13 +145,50 @@ function writeReference() {
 }
 
 /** Plays every case in order through the real save and command handlers. */
-function playthrough(bundles) {
+function recordPlayDiagnostic(run, details, db) {
+  if (!diagnose) return;
+  let sqlite;
+  if (db) {
+    try {
+      sqlite = {
+        pageCount: db.pragma("page_count", { simple: true }),
+        pageSize: db.pragma("page_size", { simple: true }),
+        cacheSize: db.pragma("cache_size", { simple: true }),
+        version: db.prepare("select sqlite_version()").pluck().get()
+      };
+    } catch (error) {
+      sqlite = { diagnosticError: error.code ?? error.name };
+    }
+  }
+  const databaseBytes = suffix => {
+    try { return fs.statSync(path.join(run, "isolated.db") + suffix).size; }
+    catch { return 0; }
+  };
+  fs.appendFileSync(path.join(run, "diagnostics.jsonl"), JSON.stringify({
+    node: process.version, pid: process.pid, ...details, memory: process.memoryUsage(),
+    heapLimit: getHeapStatistics().heap_size_limit, maxRssKiB: process.resourceUsage().maxRSS,
+    databaseBytes: databaseBytes(""), walBytes: databaseBytes("-wal"), sqlite
+  }) + "\n");
+}
+
+function playthrough(bundles, attempt) {
+  const run = fs.mkdtempSync(path.join(root, "outputs", "check-cases-"));
+  process.env.DATABASE_URL = path.join(run, "isolated.db");
+  if (diagnose) {
+    console.log("  诊断记录 " + path.join(run, "diagnostics.jsonl"));
+    recordPlayDiagnostic(run, { phase: "before-open", attempt });
+  }
   const repository = load("lib/world/repository.ts");
   const { startTownPlay, commandTownPlay } = load("lib/world/town-exploration-store.ts");
   try {
     const started = startTownPlay();
     let view = started.result.view, n = 0;
-    const act = input => { view = commandTownPlay(started.credentials, { ...input, actionId: `check-${++n}`, expectedSessionRevision: view.revision, expectedWorldRevision: view.worldRevision }).view; return view; };
+    let commandKind;
+    const diagnostic = details => {
+      if (diagnose) recordPlayDiagnostic(run, { attempt, action: commandKind, day: view.day, time: view.time, commands: n, ...details }, repository.getDb());
+    };
+    diagnostic({ phase: "start" });
+    const act = input => { commandKind = input.kind; view = commandTownPlay(started.credentials, { ...input, actionId: `check-${++n}`, expectedSessionRevision: view.revision, expectedWorldRevision: view.worldRevision }).view; return view; };
     const seen = id => view.residents.some(p => p.npcId === id && p.visibility === "observed");
     const find = (id, prefer) => {
       const order = [...new Set([prefer, ...RIVERBEND_VISITABLE_SCENES, "town-square"].filter(Boolean))];
@@ -205,7 +245,10 @@ function playthrough(bundles) {
         act({ kind: "case-submit", theory: theory(pack.culpritId) });
         if (!view.investigation.solved) throw new Error(`正确结论没有被接受。检查 answer.motive / answer.method 是否就是证明动机和手法的物证，以及 decisive 和 reasoning`);
         console.log(`  ✓ ${pack.key}《${pack.title}》从领取到结案可以玩通（游戏内时间 第 ${view.day} 天 ${view.time}）`);
+        diagnostic({ phase: "case-completed", caseKey: pack.key });
       } catch (error) {
+        diagnostic({ phase: "case-failed", caseKey: pack.key, stage: stepLabel,
+          error: { name: error.name, code: error.code, message: error.message, stack: error.stack } });
         report(pack, `试玩卡在「${stepLabel}」：${error.message}`);
         return;
       }
@@ -225,7 +268,10 @@ function playthrough(bundles) {
       if (fresh.credentials.id === started.credentials.id || fresh.result.view.day !== 1) report(null, "十宗都结案后，不能另起一本新的手记");
       else console.log("  ✓ 十宗结案后的统计与另起新手记");
     }
-  } finally { repository.closeDatabase(); }
+  } finally {
+    repository.closeDatabase();
+    recordPlayDiagnostic(run, { phase: "closed", attempt });
+  }
 }
 
 if (args.has("--reference")) { writeReference(); process.exit(0); }
@@ -245,7 +291,10 @@ for (const pack of RIVERBEND_CASES) {
 }
 journeyProblems(RIVERBEND_CASES);
 if (bundles.length === RIVERBEND_CASES.length) for (const message of validateCaseSeries(world, bundles)) if (!message.startsWith("Across cases: Impossible")) report(null, message);
-if (!problems.length && !args.has("--no-play")) { console.log("自动试玩（真实存档与命令，约一到两分钟）："); playthrough(bundles); }
+if (!problems.length && !args.has("--no-play")) {
+  console.log("自动试玩（真实存档与命令，约一到两分钟）：");
+  for (let attempt = 1; attempt <= repetitions; attempt++) playthrough(bundles, attempt);
+}
 
 if (problems.length) {
   console.log(`\n✗ ${problems.length} 个问题：`);

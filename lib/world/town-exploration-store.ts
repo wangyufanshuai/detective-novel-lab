@@ -118,9 +118,10 @@ function seriesView(world: RuntimeWorld, session: Session): TownCaseSeriesView {
 function project(world: RuntimeWorld, session: Session): TownPlayView {
   const publicWorld = townExplorationPlayerView(world, session.binding, session.state, world.persistentRuntime);
   const life=world.persistentRuntime.residentLife;
-  const investigation = projectTownInvestigation(world.id, publicWorld.sceneId, session.investigation);
-  const closedCases = projectClosedCases(world.id, session.closedInvestigations);
   const series = session.binding.revision === RIVERBEND_WORLD_REVISION ? seriesView(world, session) : null;
+  const people = series && series.minutesLeft > 0 ? { binding: session.binding, residents: publicWorld.residents } : undefined;
+  const investigation = projectTownInvestigation(world, publicWorld.sceneId, session.investigation, people);
+  const closedCases = projectClosedCases(world.id, session.closedInvestigations);
   const finale = series ? projectTownFinale(series, closedCases, investigation) : null;
   return { ...publicWorld, assetSha256: session.binding.assetSha256, visitedSceneIds: [...session.visitedSceneIds], lastArrival: session.state.lastArrival ? { ...session.state.lastArrival } : undefined, investigation, commission: series && !finale?.visible ? projectTownCommission(world.id, session.investigation, session.closedInvestigations, { day: world.persistentRuntime.currentDay, currentTime: world.persistentRuntime.currentTime }) : null, closedCases, series, finale, ...(series ? { rest: restPlan(world, session).view } : {}), ...(world.persistentRuntime.residentWork ? { residentWorkEnabled: true } : {}),
     ...(life?{residentLife:{schema:life.schema,elapsedMinutes:(world.persistentRuntime.tick-life.startedAtTick)*world.persistentRuntime.tickIntervalMinutes,remainingMinutes:Math.max(0,(life.endTick-world.persistentRuntime.tick)*world.persistentRuntime.tickIntervalMinutes),plannerMode:life.planner.mode,proposalCount:life.planner.proposals.length,modelCalls:life.planner.providerBudget.used?null:0 as const,modelAttemptsReserved:life.planner.providerBudget.used}}:{}), };
@@ -166,6 +167,7 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
   if (command.kind === "rest" && !night) night = simulateRestNight(credentials, command);
   const db = database();
   return db.transaction(() => withOwned(credentials, ({ session, world, map }) => {
+    const riverbend = session.binding.revision === RIVERBEND_WORLD_REVISION;
     if (typeof command.actionId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.actionId) || !Number.isSafeInteger(command.expectedSessionRevision) || !Number.isSafeInteger(command.expectedWorldRevision)) throw new TownPlayError("BAD_COMMAND", "请重新载入手记后再试。", 400);
     if (!["arrive", "wait", "work-enable", "life-enable", "life-mode", "work-step", "work-interrupt", "case-open", "case-search", "case-question", "case-challenge", "case-submit", "rest"].includes(command.kind)) throw new TownPlayError("BAD_COMMAND", "未知的小镇动作。", 400);
     if (session.binding.revision === CLASSIC_LIVING_REVISION && (command.kind.startsWith("case-") || (command.kind === "arrive" && !(CLASSIC_LIVING_PLACES as readonly string[]).includes(command.sceneId)))) throw new TownPlayError("PLACE_CLOSED", "这段日常目前开放车站、旧书店与旅馆。", 400);
@@ -178,26 +180,25 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
     }
     const revision = world.persistentRuntime.commandRevision ?? 0;
     const beforeTick = world.persistentRuntime.tick;
-    const events = worldRepository.getEvents(world.id);
-    const lifeSourceEvents=events.filter(event=>!event.tags.includes("riverbend-authored-history"));
     const batch = modelBatch ? db.prepare("select * from town_resident_work_batches where session_id = ? and action_id = ?").get(credentials.id, command.actionId) as WorkBatch | undefined : undefined;
     if (modelBatch && (!batch || batch.fingerprint !== fingerprint || command.kind !== "work-step" || batch.status !== "running")) throw new TownPlayError("STATE_CHANGED", "这次居民决定已失效，请刷新后继续。", 409);
     const competing = db.prepare("select action_id from town_resident_work_batches where world_id = ? and status = 'running' and expires_at > ?").all(world.id, Date.now()) as { action_id: string }[];
     if (competing.some(item => !modelBatch || item.action_id !== command.actionId)) throw new TownPlayError("WORK_BUSY", "居民正在决定下一步，请稍后重试。", 503);
     if (session.state.revision !== command.expectedSessionRevision || revision !== (batch?.reserved_revision ?? command.expectedWorldRevision)) throw new TownPlayError("STATE_CHANGED", "小镇已发生变化，已保留你的手记；请刷新后继续。", 409);
+    // Rest already captured the events in the private preflight. Re-reading
+    // the complete log here would only repeat the work inside the transaction.
+    const events = command.kind === "rest" ? [] : worldRepository.getEvents(world.id);
+    const liveEvents = events.filter(e => !e.tags.includes("riverbend-authored-history"));
     if (batch && modelBatch) {
       const entries = JSON.parse(batch.contexts_json) as WorkBatchContext[];
       if (modelBatch.choices.length !== entries.length) throw new TownPlayError("BAD_COMMAND", "居民决定未能完整读取。", 400);
       entries.forEach((entry, index) => entry.context.schema === "resident-life-context.v1"
-        ? queueResidentLifeDecision(world, world.persistentRuntime, entry.context, modelBatch.choices[index],lifeSourceEvents)
+        ? queueResidentLifeDecision(world, world.persistentRuntime, entry.context, modelBatch.choices[index], liveEvents)
         : queueResidentWorkDecision(world, world.persistentRuntime, entry.context, modelBatch.choices[index]));
     }
     // Existing riverbend.v1 saves retain their old records. Only new events
     // adopt the world namespace; reading or restoring does not rewrite history.
     normalizeLoadedWorld(world, session);
-    // Authored opening history is immutable case evidence, not a new live
-    // incident for the autonomous candidate extractor to consume again.
-    const liveEvents = events.filter(e => !e.tags.includes("riverbend-authored-history"));
     let nextWorld: RuntimeWorld;
     let nextState: TownExplorationState;
     let addedEvents: typeof events;
@@ -241,7 +242,8 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
       const remaining = world.persistentRuntime.maxTicks - world.persistentRuntime.tick;
       const steps = command.kind === "wait" && session.binding.revision === RIVERBEND_WORLD_REVISION ? Math.min(requested, remaining) : requested;
       if (!Number.isSafeInteger(steps) || steps < 1 || steps > 60 || world.persistentRuntime.tick + steps > world.persistentRuntime.maxTicks) throw new TownPlayError("DAY_COMPLETE", "这段小镇日程已经结束，手记已保存。", 409);
-      const result = advancePersistentTownTick(world, liveEvents, { ...TOWN_PLAY_TICK_POLICY, steps, status: "paused" });
+      // This authenticated world was read just for this transaction.
+      const result = advancePersistentTownTick(world, liveEvents, { ...TOWN_PLAY_TICK_POLICY, steps, status: "paused", cloneInput: false });
       nextWorld = { ...result.world, persistentRuntime: result.runtime };
       nextState = observeTownResidents(nextWorld, session.binding, { ...session.state, revision: session.state.revision + 1 }, result.runtime);
       addedEvents = result.events;
@@ -281,7 +283,7 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
       }
     }
     const next: Session = { ...session, state: nextState, updatedAt: now, visitedSceneIds: command.kind === "arrive" && command.sceneId !== "town-square" ? [...new Set([...session.visitedSceneIds, command.sceneId])] : [...session.visitedSceneIds] };
-    if (!worldRepository.saveWorldBundleIfRuntimeRevision({ world: nextWorld, events: addedEvents, expectedRevision: revision })) throw new TownPlayError("STATE_CHANGED", "世界已更新，请刷新手记后继续。", 409);
+    if (!worldRepository.saveWorldBundleIfRuntimeRevision({ world: nextWorld, events: addedEvents, expectedRevision: revision, compactRiverbend: riverbend })) throw new TownPlayError("STATE_CHANGED", "世界已更新，请刷新手记后继续。", 409);
     const saved = db.prepare("update town_exploration_sessions set data = ?, updated_at = ? where id = ? and world_id = ? and json_extract(data, '$.state.revision') = ?").run(JSON.stringify(next), now, credentials.id, world.id, session.state.revision);
     if (saved.changes !== 1) throw new TownPlayError("STATE_CHANGED", "手记已更新，请刷新后继续。", 409);
     const result: TownPlayResult = { view: project(nextWorld, next), replayed: false, ...(motion ? { motion } : {}) };
@@ -367,7 +369,7 @@ async function commandTownResidentStep(credentials: TownPlayCredentials, command
       const refreshed = prepareResidentLifeDecisions(world, world.persistentRuntime,lifeSourceEvents);
       entries = entries.map(entry => ({ ...entry, context: refreshed.find(context => context.npcId === entry.context.npcId)! }));
     } else entries.forEach(entry => { entry.context.worldRevision = revision + 1; });
-    if (!worldRepository.saveWorldBundleIfRuntimeRevision({ world, events: [], expectedRevision: revision })) throw new TownPlayError("STATE_CHANGED", "世界已更新，请刷新后继续。", 409);
+    if (!worldRepository.saveWorldBundleIfRuntimeRevision({ world, expectedRevision: revision, compactRiverbend: session.binding.revision === RIVERBEND_WORLD_REVISION })) throw new TownPlayError("STATE_CHANGED", "世界已更新，请刷新后继续。", 409);
     db.prepare("update town_resident_work_batches set status = 'abandoned' where world_id = ? and status = 'running'").run(world.id);
     db.prepare("insert into town_resident_work_batches (session_id, action_id, world_id, fingerprint, reserved_revision, status, expires_at, contexts_json) values (?, ?, ?, ?, ?, 'running', ?, ?)").run(credentials.id, command.actionId, world.id, fingerprint, revision + 1, Date.now() + 25000, JSON.stringify(entries));
     return { entries, recovered: false };

@@ -59,11 +59,11 @@ function loadTs(relativePath) {
 const repository = loadTs("lib/world/repository.ts");
 const { worldRepository: repo, closeDatabase, getDb } = repository;
 const engine = loadTs("lib/engine/index.ts");
-const playerInterrogate = loadTs("app/api/investigation/interrogate/route.ts").POST;
-const v1Interrogate = loadTs("app/api/v1/command/investigation/interrogate/route.ts").POST;
-const discover = loadTs("app/api/investigation/discover/route.ts").POST;
-const submit = loadTs("app/api/investigation/submit-theory/route.ts").POST;
-const v1Submit = loadTs("app/api/v1/command/investigation/submit-theory/route.ts").POST;
+const playerInterrogate = loadTs("app/api/investigation/interrogate/handler.ts").POST;
+const v1Interrogate = loadTs("app/api/v1/command/investigation/interrogate/handler.ts").POST;
+const discover = loadTs("app/api/investigation/discover/handler.ts").POST;
+const submit = loadTs("app/api/investigation/submit-theory/handler.ts").POST;
+const v1Submit = loadTs("app/api/v1/command/investigation/submit-theory/handler.ts").POST;
 const checks = [];
 const now = "2026-09-06T00:00:00.000Z";
 const deductionCase = engine.createShowcaseCase("interrogation boundaries");

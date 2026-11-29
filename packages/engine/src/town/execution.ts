@@ -57,10 +57,12 @@ export type TownTickIndex = {
    * candidate validation. It is invalidated whenever the index receives a new
    * event so it cannot hide same-tick evidence. */
   riskChainByPair: Map<string, WorldEvent[]>;
+  evidenceQualityByEventId: Map<string, number>;
   eventsByActorId: Map<string, WorldEvent[]>;
   eventsByLocationId: Map<string, WorldEvent[]>;
   memoryByNpcId: Map<string, MemoryRecord[]>;
   memoryByEventId: Map<string, MemoryRecord[]>;
+  memoryIds: Set<string>;
   indexedMemoryCount: number;
   observationsByEventId: Map<string, TownEventObservation[]>;
   evidenceByEventId: Map<string, TownRuleRuntimeState["evidenceChain"]["items"]>;
@@ -72,7 +74,7 @@ export type TownTickIndex = {
   locationById: Map<string, WorldState["locations"][number]>;
 };
 
-export type TownTickMemoryIndex = Pick<TownTickIndex, "memoryByNpcId" | "memoryByEventId" | "indexedMemoryCount">;
+export type TownTickMemoryIndex = Pick<TownTickIndex, "memoryByNpcId" | "memoryByEventId" | "memoryIds" | "indexedMemoryCount">;
 
 export function normalizeTownExecutionPolicy(input: Partial<TownExecutionPolicy> = {}): TownExecutionPolicy {
   return {
@@ -118,8 +120,10 @@ export function createTownTickIndex(
   }
   const memoryByNpcId = memoryIndex?.memoryByNpcId || new Map<string, MemoryRecord[]>();
   const memoryByEventId = memoryIndex?.memoryByEventId || new Map<string, MemoryRecord[]>();
+  const memoryIds = memoryIndex?.memoryIds || new Set<string>();
   if (!memoryIndex) {
     for (const memory of world.memories || []) {
+      memoryIds.add(memory.id);
       appendMapValue(memoryByNpcId, memory.npcId, memory);
       appendMapValue(memoryByEventId, memory.eventId, memory);
     }
@@ -141,10 +145,12 @@ export function createTownTickIndex(
     eventMinuteById,
     exclusionEvents,
     riskChainByPair: new Map(),
+    evidenceQualityByEventId: new Map(),
     eventsByActorId,
     eventsByLocationId,
     memoryByNpcId,
     memoryByEventId,
+    memoryIds,
     indexedMemoryCount: memoryIndex?.indexedMemoryCount ?? (world.memories || []).length,
     observationsByEventId,
     evidenceByEventId,
@@ -173,6 +179,7 @@ export function addEventToTownTickIndex(index: TownTickIndex, event: WorldEvent)
  * was created; candidate extraction must see those same-tick items. */
 export function refreshTownEvidenceIndex(index: TownTickIndex, state?: TownRuleRuntimeState | null) {
   index.evidenceByEventId.clear();
+  index.evidenceQualityByEventId.clear();
   index.evidenceByLocationId.clear();
   for (const item of state?.evidenceChain.items || []) {
     for (const eventId of item.sourceEventIds) appendMapValue(index.evidenceByEventId, eventId, item);
@@ -181,12 +188,10 @@ export function refreshTownEvidenceIndex(index: TownTickIndex, state?: TownRuleR
 }
 
 export function addMemoryToTownTickIndex(index: TownTickIndex, memory: MemoryRecord) {
-  if (!(index.memoryByEventId.get(memory.eventId) || []).some((item) => item.id === memory.id)) {
-    appendMapValue(index.memoryByEventId, memory.eventId, memory);
-  }
-  if (!(index.memoryByNpcId.get(memory.npcId) || []).some((item) => item.id === memory.id)) {
-    appendMapValue(index.memoryByNpcId, memory.npcId, memory);
-  }
+  if (index.memoryIds.has(memory.id)) return;
+  index.memoryIds.add(memory.id);
+  appendMapValue(index.memoryByEventId, memory.eventId, memory);
+  appendMapValue(index.memoryByNpcId, memory.npcId, memory);
 }
 
 export function recordTownPhaseTiming(summary: TownPerformanceSummary, phase: string, elapsedMs: number) {

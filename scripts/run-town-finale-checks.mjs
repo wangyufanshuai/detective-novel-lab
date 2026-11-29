@@ -41,6 +41,11 @@ const completeSeries = { ...started.result.view.series, minutesLeft: 0, cases: s
 const allClosed = projectTownFinale(completeSeries, [], { ordinal: "第十宗", solved: true, resolution: { person: "最后一宗的已知居民" } });
 assert.equal(allClosed.completed, 10);
 assert.equal(allClosed.cases.at(-1).person, "最后一宗的已知居民");
+const arrive = commandTownPlay(started.credentials, { kind: "arrive", sceneId: "books", actionId: "first-arrive",
+  expectedSessionRevision: started.result.view.revision, expectedWorldRevision: started.result.view.worldRevision }).view;
+const opened = commandTownPlay(started.credentials, { kind: "case-open", actionId: "first-open",
+  expectedSessionRevision: arrive.revision, expectedWorldRevision: arrive.worldRevision }).view;
+assert(opened.investigation.casePeople?.length > 0);
 withPrivateWorldAccess(started.result.view.worldId, () => {
   const world = worldRepository.getWorld(started.result.view.worldId);
   world.persistentRuntime.tick = world.persistentRuntime.maxTicks - 1;
@@ -62,6 +67,10 @@ assert.equal(expired.commission, null);
 assert.equal(commandTownPlay(started.credentials, wait).replayed, true);
 assert.deepEqual(readTownPlay(started.credentials).finale, expired.finale);
 assert.equal(expired.finale.visible, true, "store exposes the finale after the play window");
+assert.equal(expired.investigation.casePeople, undefined);
+const fresh = startTownPlay(started.credentials, "riverbend", true);
+assert.equal(fresh.result.view.investigation, null);
+assert.notEqual(fresh.result.view.worldId, expired.worldId);
 assert.deepEqual(expired.finale.endsAt, { day: 4, time: "08:00" });
 assert.equal(expired.finale.cases.length, 10);
 assert.deepEqual(expired.finale.daily.map(item => item.total), [3, 4, 3]);

@@ -70,6 +70,57 @@ try {
     assert.equal(unknown.json.error.code, "NOT_FOUND", base);
   }
 
+  const legacyInvestigation = "/api/investigation";
+  const versionedInvestigation = "/api/v1/command/investigation";
+  for (const [prefix, operations] of [
+    [legacyInvestigation, ["discover", "interrogate", "reveal", "submit-theory"]],
+    [versionedInvestigation, ["autosolve", "discover", "interrogate", "submit-theory"]]
+  ]) {
+    for (const operation of operations) {
+      const endpoint = prefix + "/" + operation;
+      const invalid = await request(server.baseUrl, endpoint, {});
+      assert.equal(invalid.response.status, 400, endpoint);
+      assert.equal(invalid.json.ok, false, endpoint);
+    }
+    const unknown = await request(server.baseUrl, prefix + "/unknown-operation", {});
+    assert.equal(unknown.response.status, 404);
+    assert.equal(unknown.json.ok, false);
+  }
+
+  const townPlay = await request(server.baseUrl, "/api/v1/town-play", { kind: "start" }, { origin: server.baseUrl });
+  assert.equal(townPlay.response.status, 200);
+  const privateView = townPlay.json.data.view;
+  const notebookCookie = townPlay.response.headers.get("set-cookie").split(";")[0];
+  const waited = await request(server.baseUrl, "/api/v1/town-play", { kind: "wait", minutes: 15, actionId: "round5-private-probe",
+    expectedSessionRevision: privateView.revision, expectedWorldRevision: privateView.worldRevision }, { origin: server.baseUrl, cookie: notebookCookie });
+  assert.equal(waited.response.status, 200);
+  for (const operation of ["events", "map", "memories", "state"]) {
+    const endpoint = "/api/v1/query/world/" + operation;
+    const publicWorld = await fetch(server.baseUrl + endpoint + "?worldId=" + encodeURIComponent(worldId));
+    assert.equal(publicWorld.status, 200, endpoint);
+    assert.equal((await publicWorld.json()).ok, true);
+    const privateWorld = await fetch(server.baseUrl + endpoint + "?worldId=" + encodeURIComponent(privateView.worldId));
+    assert.equal(privateWorld.status, 404, endpoint);
+    assert.equal((await privateWorld.json()).error.code, "WORLD_NOT_FOUND", endpoint);
+  }
+  const unknownWorld = await fetch(server.baseUrl + "/api/v1/query/world/unknown-operation");
+  assert.equal(unknownWorld.status, 404);
+  assert.equal((await unknownWorld.json()).error.code, "NOT_FOUND");
+
+  const presetBase = "/api/v1/command/town/scenario/preset";
+  for (const operation of ["delete", "save"]) {
+    const endpoint = presetBase + "/" + operation;
+    const denied = await request(server.baseUrl, endpoint, {});
+    assert.equal(denied.response.status, 401);
+    assert.equal(denied.json.error.code, "ADMIN_UNAUTHORIZED");
+    const invalid = await request(server.baseUrl, endpoint, {}, { "x-runtime-admin-token": token });
+    assert.equal(invalid.response.status, 400);
+    assert.equal(invalid.json.error.code, "BAD_REQUEST");
+  }
+  const unknownPreset = await request(server.baseUrl, presetBase + "/unknown-operation", {});
+  assert.equal(unknownPreset.response.status, 404);
+  assert.equal(unknownPreset.json.error.code, "NOT_FOUND");
+
   const protectedAudit = await fetch(`${server.baseUrl}/api/v1/query/admin/audit?limit=25`, { headers: { "x-runtime-admin-token": token } });
   const protectedAuditJson = await protectedAudit.json();
   assert.equal(protectedAudit.status, 200, "authorized operator can read audit events");
@@ -109,7 +160,7 @@ try {
     await unconfiguredServer?.cleanup();
   }
 
-  console.log(JSON.stringify({ ok: true, suite: "admin-auth-smoke", checks: ["unauthorized-admin-401", "invalid-admin-403", "rotating-token", "proxy-session", "authorized-admin-surface", "player-compatibility", "admin-runtime-guard", "grouped-command-urls", "unknown-command-404", "protected-audit-query", "metrics-alert-signal", "audit-without-secrets", "unconfigured-admin-fail-closed"] }, null, 2));
+  console.log(JSON.stringify({ ok: true, suite: "admin-auth-smoke", checks: ["unauthorized-admin-401", "invalid-admin-403", "rotating-token", "proxy-session", "authorized-admin-surface", "player-compatibility", "admin-runtime-guard", "grouped-command-urls", "unknown-command-404", "investigation-url-compatibility", "private-world-get-boundary", "preset-auth-compatibility", "protected-audit-query", "metrics-alert-signal", "audit-without-secrets", "unconfigured-admin-fail-closed"] }, null, 2));
 } finally {
   await server?.cleanup();
 }

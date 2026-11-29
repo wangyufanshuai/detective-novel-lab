@@ -143,7 +143,7 @@ try {
   assert.throws(() => repo.saveCase({ ...boundaryCase, worldId: old.id }), /Private town access/);
   assert.throws(() => repo.saveSession({ ...boundarySession, worldId: old.id }), /Private town access/);
   check("case-session-and-event-identifiers-cannot-rebind-private-records");
-  const historicalState = load("app/api/v1/query/world/state/route.ts");
+  const historicalState = load("app/api/v1/query/world/state/handler.ts");
   assert.equal((await historicalState.GET(new Request(`${origin}/api/v1/query/world/state?worldId=${townId}`))).status, 404);
   const historicalTick = load("app/api/worlds/[worldId]/tick/route.ts");
   assert.equal((await historicalTick.POST(new Request(`${origin}/api/worlds/${townId}/tick`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), { params: Promise.resolve({ worldId: townId }) })).status, 404);
