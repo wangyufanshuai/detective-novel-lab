@@ -27,6 +27,9 @@ const fallbackPlaces = [
 export function TownCaseBoard({ investigation: c, residents, places, openBook, onMark }: Props) {
   const canvas = useRef<HTMLDivElement>(null);
   const [pick, setPick] = useState<Pick>(null);
+  // Phones start with the "still to meet" directory folded so the board stays short.
+  const [moreOpen, setMoreOpen] = useState(true);
+  useEffect(() => { if (window.matchMedia("(max-width: 720px)").matches) setMoreOpen(false); }, []);
   const [lines, setLines] = useState<Line[]>([]);
   const [draft, setDraft] = useState<PlayerTheory | undefined>(c.lastTheory);
   useEffect(() => {
@@ -80,7 +83,10 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
   // Suspects first, then anyone else the player has questioned (witnesses).
   // Then the case's public appointments: witnesses not yet met and keepers.
   const heard = [...c.suspects.map(p => ({ ...p, witness: false })), ...[...new Map(c.conversations.filter(l => !c.suspects.some(p => p.id === l.characterId)).map(l => [l.characterId, l.name])).entries()].map(([id, personName]) => ({ id, name: personName, role: residents.find(p => p.npcId === id)?.role ?? "证人", witness: true }))];
-  const people = [...heard, ...(c.casePeople ?? []).filter(p => !heard.some(h => h.id === p.npcId)).map(p => ({ id: p.npcId, name: p.name, role: p.role, witness: p.kinds.includes("witness") }))];
+  const appointed = (c.casePeople ?? []).filter(p => !heard.some(h => h.id === p.npcId)).map(p => ({ id: p.npcId, name: p.name, role: p.role, witness: p.kinds.includes("witness"), awaited: caseKeeperAwaited(c, p) }));
+  // A keeper still blocking a search stays in view; the rest of the directory can fold away.
+  const upfront = [...heard, ...appointed.filter(p => p.awaited)], more = appointed.filter(p => !p.awaited);
+  const people = [...upfront, ...more];
   const duty = (id: string) => c.casePeople?.find(p => p.npcId === id);
   const placeLabel = (id: string) => placeList.find(place => place.id === id)?.label ?? id;
   const resident = (id: string) => residents.find(p => p.npcId === id);
@@ -93,6 +99,19 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
   const focusedAppointment = pick?.kind === "person" ? duty(pick.id) : undefined;
   const toggle = (next: NonNullable<Pick>) => { townSound().play("pin"); setPick(old => old?.kind === next.kind && old.id === next.id ? null : next); };
 
+  const card = (p: { id: string; name: string; role: string; witness: boolean }) => {
+    const seen = resident(p.id), corrected = said(p.id).filter(l => l.corrected).length, appointment = duty(p.id), where = appointment && casePersonWhere(appointment, placeLabel);
+    return <button key={p.id} data-board-person={p.id} aria-pressed={pick?.kind === "person" && pick.id === p.id} data-linked={linked("person", p.id)}
+      className={styles.boardCard} onClick={() => toggle({ kind: "person", id: p.id })}>
+      <span className={styles.boardPin} aria-hidden="true" />
+      <span className={styles.personInitial} aria-hidden="true">{p.name.slice(0, 1)}</span>
+      <span><strong>{p.name}</strong><small>{p.role}</small>
+        <em data-present={appointment?.present || undefined}>{where ?? (seen ? `上次见于${seen.locationName} · 第 ${seen.day} 天 ${seen.time}` : "尚未亲眼见到")}</em>
+        <span className={styles.boardChips}>{p.witness && <i data-muted="true">证人</i>}{appointment && caseKeeperAwaited(c, appointment) && <i data-tone="red">等其到场</i>}{c.questionedIds.includes(p.id) ? <i>已询问</i> : <i data-muted="true">未询问</i>}{corrected > 0 && <i data-tone="red">说法更正 {corrected}</i>}</span>
+      </span>
+    </button>;
+  };
+
   return <div className={styles.board} data-picked={pick ? pick.kind : "none"}>
     <div ref={canvas} className={styles.boardCanvas}>
       <svg className={styles.boardStrings} aria-hidden="true">
@@ -102,18 +121,11 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
 
       <section className={styles.boardPeople} aria-label="人物">
         <h3>人物 <small>{people.filter(p => c.questionedIds.includes(p.id)).length}/{people.length} 已询问</small></h3>
-        {people.map(p => {
-          const seen = resident(p.id), corrected = said(p.id).filter(l => l.corrected).length, appointment = duty(p.id), where = appointment && casePersonWhere(appointment, placeLabel);
-          return <button key={p.id} data-board-person={p.id} aria-pressed={pick?.kind === "person" && pick.id === p.id} data-linked={linked("person", p.id)}
-            className={styles.boardCard} onClick={() => toggle({ kind: "person", id: p.id })}>
-            <span className={styles.boardPin} aria-hidden="true" />
-            <span className={styles.personInitial} aria-hidden="true">{p.name.slice(0, 1)}</span>
-            <span><strong>{p.name}</strong><small>{p.role}</small>
-              <em data-present={appointment?.present || undefined}>{where ?? (seen ? `上次见于${seen.locationName} · 第 ${seen.day} 天 ${seen.time}` : "尚未亲眼见到")}</em>
-              <span className={styles.boardChips}>{p.witness && <i data-muted="true">证人</i>}{appointment && caseKeeperAwaited(c, appointment) && <i data-tone="red">等其到场</i>}{c.questionedIds.includes(p.id) ? <i>已询问</i> : <i data-muted="true">未询问</i>}{corrected > 0 && <i data-tone="red">说法更正 {corrected}</i>}</span>
-            </span>
-          </button>;
-        })}
+        {upfront.map(card)}
+        {more.length > 0 && <details className={styles.boardMore} open={moreOpen} onToggle={event => setMoreOpen(event.currentTarget.open)}>
+          <summary>还要见的人 <small>{more.length}</small></summary>
+          {more.map(card)}
+        </details>}
       </section>
 
       <section className={styles.boardClues} aria-label="物证">

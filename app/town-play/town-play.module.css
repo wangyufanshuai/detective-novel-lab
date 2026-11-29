@@ -302,6 +302,11 @@
 .boardCard strong { display: block; font: 600 15px var(--tp-serif); }
 .boardCard small { display: block; color: var(--tp-ink-muted); font-size: 11px; margin-top: 2px; }
 .boardCard em { display: block; font-style: normal; font-size: 11px; color: var(--tp-olive); margin-top: 6px; }
+.boardMore { display: grid; gap: 10px; }
+.boardMore > summary { cursor: pointer; padding: 6px 2px; color: var(--tp-ink-muted); font: 600 13px var(--tp-serif); letter-spacing: .06em; list-style: none; }
+.boardMore > summary::before { content: "＋ "; color: var(--tp-brass); }
+.boardMore[open] > summary::before { content: "－ "; }
+.boardMore > summary small { margin-left: 4px; font: 500 11px var(--tp-sans, inherit); }
 .boardCard em[data-present] { color: var(--tp-forest-light); font-weight: 600; }
 .boardChips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
 .boardChips i { font-style: normal; font-size: 10px; padding: 1px 6px; border-radius: 2px; background: var(--tp-sage-mist); color: var(--tp-forest-deep); }
@@ -338,7 +343,7 @@
 .boardFocus article small { font-size: 11px; color: var(--tp-ink-muted); }
 .boardFocus article p { margin: 6px 0 0; font-size: 13px; line-height: 1.8; }
 @media (max-width: 1100px) { .boardCanvas { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); } .boardTheory { grid-column: 1 / -1; } }
-@media (max-width: 720px) { .journal.boardDialog { padding: 0 14px 20px; } .journal.boardDialog .dialogTop { margin-inline: -14px; padding: 12px 14px; } .boardCanvas { grid-template-columns: 1fr; gap: 20px; } .boardStrings { display: none; } .boardPeople { grid-template-columns: 1fr 1fr; } .boardPeople h3 { grid-column: 1 / -1; } .boardCard { grid-template-columns: 1fr; padding: 12px 10px 10px; } .boardCard > .personInitial { display: none; } .boardCard strong { font-size: 14px; } .boardPlaces { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
+@media (max-width: 720px) { .journal.boardDialog { padding: 0 14px 20px; } .journal.boardDialog .dialogTop { margin-inline: -14px; padding: 12px 14px; } .boardCanvas { grid-template-columns: 1fr; gap: 20px; } .boardStrings { display: none; } .boardPeople { grid-template-columns: 1fr 1fr; } .boardPeople h3, .boardMore { grid-column: 1 / -1; } .boardMore[open] { grid-template-columns: 1fr 1fr; } .boardMore > summary { grid-column: 1 / -1; } .boardCard { grid-template-columns: 1fr; padding: 12px 10px 10px; } .boardCard > .personInitial { display: none; } .boardCard strong { font-size: 14px; } .boardPlaces { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
 @media (prefers-reduced-motion: reduce) { .boardCard, .boardClue, .boardStrings path { transition: none; } }
 
 /* World labels: name plates drawn over the 3D canvas, positioned per frame by world-labels.ts. */

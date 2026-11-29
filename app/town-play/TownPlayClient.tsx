@@ -19,6 +19,7 @@ import { TownGuideCard } from "./TownGuideCard";
 import { TownInterior } from "./TownInterior";
 import { ROOMS, hasInterior } from "./interior-rooms";
 import { TownCaseBoard } from "./TownCaseBoard";
+import { caseKeeperAwaited } from "./case-notebook";
 import { TownStreetConversation } from "./TownStreetConversation";
 import { interactionKey, type TownContact, type TownInteraction } from "./town-interaction";
 import { useTownCaseArchive } from "./useTownCaseArchive";
@@ -178,6 +179,17 @@ export default function TownPlayClient() {
     const timer = window.setTimeout(() => setToast(""), 4500);
     return () => clearTimeout(timer);
   }, [toast]);
+  // A keeper the search was waiting on has just been seen at their place.
+  const awaitedKeepers = useRef<{ caseId: string; ids: Set<string> } | null>(null);
+  const activeCase = world.view?.investigation;
+  useEffect(() => {
+    if (!activeCase || activeCase.solved) { awaitedKeepers.current = null; return; }
+    const people = activeCase.casePeople ?? [];
+    const before = awaitedKeepers.current?.caseId === activeCase.id ? awaitedKeepers.current.ids : null;
+    const arrived = before && people.find(p => before.has(p.npcId) && p.present);
+    if (arrived) { setToast(`${arrived.name}在这里了，现在可以搜查。`); townSound().play("pin"); }
+    awaitedKeepers.current = { caseId: activeCase.id, ids: new Set(people.filter(p => caseKeeperAwaited(activeCase, p)).map(p => p.npcId)) };
+  }, [activeCase]);
   useEffect(() => {
     keys.current.clear();
     if (panel && !dialog.current?.open) dialog.current?.showModal();
