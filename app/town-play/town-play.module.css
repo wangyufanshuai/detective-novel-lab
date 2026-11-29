@@ -265,6 +265,12 @@
 .trackerBody li button:hover { background: var(--tp-paper-glow); border-color: var(--tp-brass-light); }
 .trackerBody li button > span { color: var(--tp-brass); }
 .trackerBody li small { margin-left: auto; min-width: 16px; height: 16px; display: grid; place-items: center; border-radius: 8px; background: var(--tp-brass); color: var(--tp-paper-glow); font-size: 10px; font-weight: 600; }
+.trackerBody li em.trackerWait { display: block; margin-top: 2px; color: var(--tp-rust); font-size: 11px; font-style: normal; }
+.trackerBody ol.trackerPeople { list-style: none; margin: 8px 0 0; padding: 6px 0 0; border-top: 1px dashed var(--tp-line); display: grid; gap: 2px; }
+.trackerPeople li { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
+.trackerPeople li strong { font-weight: 600; }
+.trackerPeople li span { color: var(--tp-ink-muted); text-align: right; }
+.trackerPeople li[data-present='true'] span { color: var(--tp-forest-light); font-weight: 600; }
 .trackerFoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; color: var(--tp-ink-muted); font-size: 11px; }
 .trackerFoot .textButton { margin: 0; }
 .trackerFoot kbd { margin-left: 4px; }
@@ -296,6 +302,7 @@
 .boardCard strong { display: block; font: 600 15px var(--tp-serif); }
 .boardCard small { display: block; color: var(--tp-ink-muted); font-size: 11px; margin-top: 2px; }
 .boardCard em { display: block; font-style: normal; font-size: 11px; color: var(--tp-olive); margin-top: 6px; }
+.boardCard em[data-present] { color: var(--tp-forest-light); font-weight: 600; }
 .boardChips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
 .boardChips i { font-style: normal; font-size: 10px; padding: 1px 6px; border-radius: 2px; background: var(--tp-sage-mist); color: var(--tp-forest-deep); }
 .boardChips i[data-muted='true'] { background: var(--tp-paper-deep); color: var(--tp-ink-muted); }

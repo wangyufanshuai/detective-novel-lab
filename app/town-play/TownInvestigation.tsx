@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { TownCaseAction, TownCaseSeriesView, TownCaseView, TownCommissionView, TownPlayView } from "@/lib/town-play-contract";
 import type { PlayerTheory } from "@/packages/engine/src/types";
 import styles from "./town-play.module.css";
-import { caseClueNumber, casePeople, missingTheoryFields, restoreCaseDraft } from "./case-notebook";
+import { caseClueNumber, caseKeeperAwaited, casePeople, casePersonWhere, missingTheoryFields, restoreCaseDraft } from "./case-notebook";
 import { seriesWarning } from "./TownCaseArchive";
 
 type Props = { investigation: TownCaseView; residents: TownPlayView["residents"]; disabled: boolean; command: (action: TownCaseAction) => Promise<boolean> };
@@ -145,6 +145,9 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
   const leads = c ? (c.solved ? [] : [...c.leads].sort((a, b) => order(a.sceneId) - order(b.sceneId))) : (commission?.primarySceneId ? [commission.primarySceneId] : (commission?.openAt ?? [])).map(sceneId => ({ sceneId, open: 0 }));
   const found = c?.clues.length ?? 0;
   const total = c ? found + c.leads.reduce((sum, lead) => sum + lead.open, 0) : 0;
+  // Only the appointments still worth a walk: witnesses not yet asked, keepers still awaited.
+  const duties = c && !c.solved ? (c.casePeople ?? []).filter(p => caseKeeperAwaited(c, p) || (p.kinds.includes("witness") && !c.questionedIds.includes(p.npcId))).slice(0, 4) : [];
+  const awaited = (sceneId: string) => c?.casePeople?.find(p => p.headingSceneId === sceneId && caseKeeperAwaited(c, p));
   return <section className={styles.tracker} aria-label="案件进度" data-open={open} data-solved={c?.solved ?? false}>
     <button className={styles.trackerHead} aria-expanded={open} onClick={() => setOpen(v => !v)}>
       <span className={styles.eyebrow}>{c ? (c.solved ? "已归档" : `调查中 · ${c.ordinal}`) : commission ? commissionLabel(commission) : "河湾"}{series && ` · 已结 ${closedCount}/${series.cases.length}`}</span>
@@ -155,7 +158,8 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
     {open && <div className={styles.trackerBody}>
       <p>{step.hint}</p>
       {warning && <p className={styles.trackerWarn} role="status">{warning}</p>}
-      {leads.length > 0 && <ul>{leads.map(lead => <li key={lead.sceneId}><button onClick={() => onMark(lead.sceneId)} aria-label={`在地图上标记${label(lead.sceneId)}${lead.open ? `，${lead.open} 处待核对` : ""}`}><span aria-hidden="true">◇</span>{label(lead.sceneId).replace(/^河湾/, "")}{lead.open > 0 && <small aria-hidden="true">{lead.open}</small>}</button></li>)}</ul>}
+      {leads.length > 0 && <ul>{leads.map(lead => <li key={lead.sceneId}><button onClick={() => onMark(lead.sceneId)} aria-label={`在地图上标记${label(lead.sceneId)}${lead.open ? `，${lead.open} 处待核对` : ""}`}><span aria-hidden="true">◇</span>{label(lead.sceneId).replace(/^河湾/, "")}{lead.open > 0 && <small aria-hidden="true">{lead.open}</small>}</button>{awaited(lead.sceneId) && <em className={styles.trackerWait}>等{awaited(lead.sceneId)!.name}到场</em>}</li>)}</ul>}
+      {duties.length > 0 && <ol className={styles.trackerPeople} aria-label="案件相关人">{duties.map(p => <li key={p.npcId} data-present={p.present}><strong>{p.name}</strong><span>{casePersonWhere(p, label) ?? p.role}</span></li>)}</ol>}
       {c && <div className={styles.trackerFoot}><span>证词 {c.questionedIds.length} · 更正 {c.conversations.filter(line => line.corrected).length}</span><span><button className={styles.textButton} onClick={onOpenBoard}>看板 <kbd>B</kbd></button><button className={styles.textButton} onClick={onOpenBook}>案件本 <kbd>K</kbd></button></span></div>}
     </div>}
   </section>;

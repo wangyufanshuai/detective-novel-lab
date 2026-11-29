@@ -1,4 +1,4 @@
-import type { TownCaseView, TownPlayView } from "@/lib/town-play-contract";
+import type { TownCasePersonView, TownCaseView, TownPlayView } from "@/lib/town-play-contract";
 import type { PlayerTheory } from "@/packages/engine/src/types";
 
 /** Only discovered public records belong in the notebook or its local draft. */
@@ -39,6 +39,20 @@ export function casePeople(c: TownCaseView, residents: TownPlayView["residents"]
       sceneId: seen?.sceneId && places.some(place => place.id === seen.sceneId) ? seen.sceneId : null
     };
   });
+}
+
+/** Where a case resident stands on their public appointment, or null when there is none. */
+export function casePersonWhere(person: TownCasePersonView, label: (sceneId: string) => string) {
+  const place = person.headingSceneId && label(person.headingSceneId).replace(/^河湾/, "");
+  if (person.present && place) return `已在${place}`;
+  if (place) return `正前往${place}`;
+  if (person.resumesAt) return `夜里歇下 · 明早 ${person.resumesAt} 再去`;
+  return null;
+}
+
+/** A keeper the player still has to wait for: an unchecked item at their appointment needs them there. */
+export function caseKeeperAwaited(c: TownCaseView, person: TownCasePersonView) {
+  return person.kinds.includes("keeper") && !person.present && !!person.headingSceneId && c.leads.some(lead => lead.sceneId === person.headingSceneId && lead.open > 0);
 }
 
 /** Repeated-check feedback is based only on a discovered clue and visible dialogue. */
