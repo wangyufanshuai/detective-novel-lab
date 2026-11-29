@@ -13,6 +13,7 @@ export type TownDailyRoutine = {
   holds: Record<string, { untilTick: number; reason: string }>;
   /** Destinations from the active case in an owned Riverbend save. */
   caseDestinations?: Record<string, string>;
+  caseAppointments?: Record<string, { locationId: string; announcedAt: number; confirmedAt?: number }>;
   /** Private, bounded facts. Player APIs must project only locally witnessed passages. */
   passages?: DailyRoutinePassage[];
 };
@@ -37,7 +38,7 @@ export function townScheduleTarget(npc: NPCProfile, absoluteMinute: number) {
   return [...entries].reverse().find(entry => entry.minute <= minute)?.id ?? entries.at(-1)?.id ?? npc.homeLocationId;
 }
 
-function nextRoad(map: TownMapPack, start: string, target: string) {
+function roadRoute(map: TownMapPack, start: string, target: string) {
   const pending = [{ id: start, minutes: 0, first: null as { to: string; minutes: number } | null }];
   const settled = new Set<string>();
   while (pending.length) {
@@ -45,13 +46,20 @@ function nextRoad(map: TownMapPack, start: string, target: string) {
     const current = pending.shift()!;
     if (settled.has(current.id)) continue;
     settled.add(current.id);
-    if (current.id === target) return current.first;
+    if (current.id === target) return current;
     for (const edge of map.connections) {
       const next = edge.from === current.id ? edge.to : edge.to === current.id ? edge.from : null;
       if (next && !settled.has(next)) pending.push({ id: next, minutes: current.minutes + edge.travelMinutes, first: current.first ?? { to: next, minutes: edge.travelMinutes } });
     }
   }
   return null;
+}
+
+/** Allow time to finish the current edge, then walk from any connected stop. */
+export function townAppointmentTravelBudget(map: TownMapPack, target: string) {
+  const stops = new Set(map.connections.flatMap(edge => [edge.from, edge.to]));
+  const longestRoad = Math.max(0, ...map.connections.map(edge => edge.travelMinutes));
+  return longestRoad + Math.max(0, ...[...stops].map(stop => roadRoute(map, stop, target)?.minutes ?? 0));
 }
 
 /** Opt-in server routine phase. Schedule times mean departure times; each
@@ -89,7 +97,7 @@ export function advanceTownDailyRoutines(world: WorldState, runtime: PersistentT
       if (!ids.has(target) || !ids.has(agent.locationId)) throw new Error(`Daily routine location is missing for ${npc.id}`);
       let journey = routine.journeys[npc.id];
       if (!journey && target !== agent.locationId) {
-        const road = nextRoad(map, agent.locationId, target);
+        const road = roadRoute(map, agent.locationId, target)?.first;
         if (!road) throw new Error(`Daily routine cannot reach ${target}`);
         journey = { from: agent.locationId, to: road.to, remainingMinutes: road.minutes, goalLocationId: target };
         routine.journeys[npc.id] = journey;

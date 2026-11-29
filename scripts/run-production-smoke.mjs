@@ -37,7 +37,11 @@ async function runReadOnly(url) {
   assert.deepEqual(notebook, { ok: true, data: { view: null, replayed: false } });
   const status = await (await read("/api/v1/query/runtime/status")).json();
   assert(status.ok && status.data?.capabilities, "Runtime capabilities unavailable");
-  console.log(JSON.stringify({ mode: "read-only", origin: origin.origin, passed: true, checks: ["town-play-page", "anonymous-notebook", "runtime-status"] }, null, 2));
+  const { storageEncoding, serviceBuild } = status.data;
+  assert.equal(storageEncoding, "riverbend.deflate.v1", "Unexpected Riverbend save encoding");
+  assert.match(serviceBuild, /^(?!local$|development$)[a-z0-9_-][a-z0-9._-]{6,127}$/i, "Missing or invalid service build ID");
+  if (process.env.EXPECTED_SERVICE_BUILD_ID) assert.equal(serviceBuild, process.env.EXPECTED_SERVICE_BUILD_ID);
+  console.log(JSON.stringify({ mode: "read-only", origin: origin.origin, passed: true, storageEncoding, serviceBuild, checks: ["town-play-page", "anonymous-notebook", "runtime-status"] }, null, 2));
 }
 
 if (args.length === 0) await runLocalSuites();

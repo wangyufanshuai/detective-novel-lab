@@ -18,12 +18,13 @@ const bytes = value => Buffer.byteLength(JSON.stringify(value ?? null));
 const size = file => fs.existsSync(file) ? fs.statSync(file).size : 0;
 const round = value => Math.round(value * 10) / 10;
 const percentile = (values, p) => [...values].sort((a, b) => a - b)[Math.ceil(p * values.length) - 1];
+const logicalWorldBudget = 4 * 1024 * 1024;
 const saveFields = ["decisionTraces", "eventObservations", "pressureLedger", "consequences", "memoryPropagations", "decisionTraceArchive", "candidates", "dailyRoutine"];
 
 async function benchmark(investigating) {
   const dir = mode === "store" ? fs.mkdtempSync(path.join(os.tmpdir(), "riverbend-budget-")) : null;
   if (dir) process.env.DATABASE_URL = path.join(dir, "play.db");
-  let server, db, credentials, cookie, view, commandCount = 0, peakWorldBytes = 0, peakRss = 0;
+  let server, db, credentials, cookie, view, commandCount = 0, peakWorldBytes = 0, peakLogicalWorldBytes = 0, finalLogicalWorldBytes = 0, peakRss = 0;
   const days = new Map();
 
   try {
@@ -66,11 +67,13 @@ async function benchmark(investigating) {
       if (action.kind === "rest") metrics.overnightMs = round(elapsed);
       const raw = worldRow.get(view.worldId);
       peakWorldBytes = Math.max(peakWorldBytes, Buffer.byteLength(raw));
+      const world = decodeWorldSave(raw);
+      finalLogicalWorldBytes = bytes(world);
+      peakLogicalWorldBytes = Math.max(peakLogicalWorldBytes, finalLogicalWorldBytes);
       peakRss = Math.max(peakRss, process.memoryUsage.rss());
       // Compare persisted payloads at the evening boundary, after the same daily workload.
       if (action.kind !== "rest" && view.time >= "17:00") {
-        const world = decodeWorldSave(raw);
-        metrics.logicalWorldBytes = bytes(world);
+        metrics.logicalWorldBytes = finalLogicalWorldBytes;
         metrics.worldBytes = Buffer.byteLength(raw);
         metrics.eventCount = eventCount.get(view.worldId);
         metrics.sqliteBytes = size(dbPath);
@@ -100,7 +103,7 @@ async function benchmark(investigating) {
       assert.equal(view.time, "08:00");
     }
     assert.equal(view.finale.visible, true);
-    return { investigating, sqlite, peakWorldBytes, peakRss, days: [...days.values()] };
+    return { investigating, sqlite, peakWorldBytes, peakLogicalWorldBytes, finalLogicalWorldBytes, peakRss, days: [...days.values()] };
   } finally {
     if (dir) {
       repository.closeDatabase();
@@ -122,12 +125,20 @@ for (const investigating of [true, false]) {
     return { ...runs.at(-1).days[index], waits: waits.length, medianMs: round(percentile(waits, 0.5)), p95Ms: round(percentile(waits, 0.95)), overnightMs: round(percentile(runs.map(run => run.days[index].overnightMs), 0.5)) };
   });
   const peakWorldBytes = Math.max(...runs.map(run => run.peakWorldBytes));
-  results.push({ investigating, sqlite: runs[0].sqlite, peakWorldBytes, peakRss: Math.max(...runs.map(run => run.peakRss)), day3ToDay1: round(dayStats[2].medianMs / dayStats[0].medianMs), days: dayStats });
+  results.push({
+    investigating, sqlite: runs[0].sqlite, peakWorldBytes,
+    peakLogicalWorldBytes: Math.max(...runs.map(run => run.peakLogicalWorldBytes)),
+    finalLogicalWorldBytes: Math.max(...runs.map(run => run.finalLogicalWorldBytes)),
+    peakRss: Math.max(...runs.map(run => run.peakRss)),
+    day3ToDay1: Math.round(dayStats[2].medianMs / dayStats[0].medianMs * 100) / 100,
+    days: dayStats
+  });
 }
 console.log(JSON.stringify({ mode, node: process.version, repetitions, rssScope: mode === "http" ? "HTTP client" : "store process", results }, null, 2));
 if (args.has("--assert")) {
   for (const result of results) {
     assert(result.peakWorldBytes <= 2 * 1024 * 1024, "Persisted world exceeded 2 MiB");
+    assert(result.peakLogicalWorldBytes <= logicalWorldBudget, "Decoded notebook world exceeded 4 MiB");
     assert(result.days[2].medianMs <= result.days[0].medianMs * 1.5, "Day 3 waiting took more than 1.5 times day 1");
   }
 }

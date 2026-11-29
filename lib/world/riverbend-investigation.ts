@@ -6,9 +6,9 @@ import { RIVERBEND_CASES, riverbendCasePack, type RiverbendCaseScript } from "@/
 import { detectContradictionHit, makeRuleBoundInterrogation, submitWorldTheory, updateTestimonyWithContradiction } from "@/packages/engine/src/world-case";
 import { isPlayerTheoryInput } from "@/packages/engine/src/judgement";
 import { certifyPlayableCase } from "@/packages/engine/src/route-certificate";
-import { townCaseDutyActive } from "@/packages/engine/src/town/daily-routine";
+import { townAppointmentTravelBudget, townCaseDutyActive } from "@/packages/engine/src/town/daily-routine";
 import { townAbsoluteMinute } from "@/packages/engine/src/town/resident-work";
-import type { TownExplorationBinding } from "@/packages/engine/src/town-exploration";
+import type { TownExplorationBinding, TownExplorationState } from "@/packages/engine/src/town-exploration";
 import type { PersistentTownRuntime } from "@/packages/engine/src/persistent-town";
 import type { WorldState, PlayerSession, CaseFromLog, WorldEvent } from "@/packages/engine/src/world-types";
 import type { TownCaseAction, TownCasePersonView, TownCaseView, TownPlayView, TownCommissionView, TownClosedCaseView, TownCaseSeriesView } from "@/lib/town-play-contract";
@@ -53,15 +53,37 @@ function caseDuties(world: WorldState, ref: TownInvestigation, found: ReadonlySe
 }
 
 /** Rebuild from the owning notebook, including saves from before case duty existed. */
-export function syncTownCaseDestinations(world: RuntimeWorld, ref?: TownInvestigation) {
+export function syncTownCaseDestinations(world: RuntimeWorld, ref?: TownInvestigation, announce = false) {
   const routine = world.persistentRuntime.dailyRoutine;
   if (!routine?.enabled) return;
   delete routine.caseDestinations;
+  const previous = routine.caseAppointments ?? {};
+  delete routine.caseAppointments;
   if (!ref) return;
   const { session } = ownedRecords(world.id, ref);
   if (session.judgement?.accepted) return;
   routine.caseDestinations = Object.fromEntries(caseDuties(world, ref, new Set(session.discoveredEvidenceIds))
     .map(({ npc, locationId }) => [npc.id, locationId]));
+  const announcedAt = announce ? townAbsoluteMinute(world.persistentRuntime) : (casePackDay(packOf(ref)) - 1) * 1440 + 480;
+  routine.caseAppointments = Object.fromEntries(Object.entries(routine.caseDestinations).map(([id, locationId]) => [
+    id, previous[id]?.locationId === locationId ? previous[id] : { locationId, announcedAt }
+  ]));
+}
+
+/** Only same-tick sightings confirm an appointment, at the time the player could see it. */
+export function confirmTownCaseAppointments(world: RuntimeWorld, state: TownExplorationState) {
+  const runtime = world.persistentRuntime;
+  const appointments = runtime.dailyRoutine?.caseAppointments;
+  const now = townAbsoluteMinute(runtime);
+  if (!appointments || !townCaseDutyActive(now)) return;
+  const today = (runtime.currentDay - 1) * 1440;
+  for (const sighting of state.sightings) {
+    if (sighting.tick !== runtime.tick) continue;
+    const appointment = appointments[sighting.npcId];
+    if (appointment?.locationId === sighting.locationId && (appointment.confirmedAt ?? -1) < today) {
+      appointment.confirmedAt = now;
+    }
+  }
 }
 
 type CasePeopleContext = {
@@ -73,15 +95,32 @@ function projectCasePeople(world: RuntimeWorld, ref: TownInvestigation, found: R
   const enabled = world.persistentRuntime.dailyRoutine?.enabled === true;
   const active = enabled && townCaseDutyActive(townAbsoluteMinute(world.persistentRuntime));
   const observed = new Map(context.residents.filter(person => person.visibility === "observed").map(person => [person.npcId, person.sceneId]));
+  const runtime = world.persistentRuntime;
+  const map = runtime.mapPacks?.find(pack => pack.manifest.id === runtime.dailyRoutine?.mapId);
+  const today = (runtime.currentDay - 1) * 1440;
+  const formatTime = (minute: number) => {
+    const clock = ((minute % 1440) + 1440) % 1440;
+    return `${String(Math.floor(clock / 60)).padStart(2, "0")}:${String(clock % 60).padStart(2, "0")}`;
+  };
   return caseDuties(world, ref, found).map(({ npc, witness, keeper, locationId }) => {
     const kinds: TownCasePersonView["kinds"] = [];
     if (witness) kinds.push("witness");
     if (keeper) kinds.push("keeper");
     const sceneId = observed.get(npc.id) ?? null;
     const headingSceneId = active ? context.binding.places.find(place => place.locationId === locationId)?.sceneId ?? null : null;
+    const isPresent = sceneId !== null && sceneId === headingSceneId;
+    const appointment = runtime.dailyRoutine?.caseAppointments?.[npc.id];
+    const deadline = active && headingSceneId && map
+      ? Math.max(today + 480, appointment?.announcedAt ?? 0) + townAppointmentTravelBudget(map, locationId)
+      : undefined;
+    const confirmation = appointment?.confirmedAt;
+    const arrivesBy = active && headingSceneId && confirmation !== undefined && confirmation >= today
+      ? formatTime(confirmation)
+      : deadline !== undefined && townCaseDutyActive(deadline) ? formatTime(deadline) : undefined;
     return {
       npcId: npc.id, name: npc.name, role: npc.role, kinds, sceneId, headingSceneId,
-      present: sceneId !== null && sceneId === headingSceneId,
+      present: isPresent,
+      ...(arrivesBy ? { arrivesBy } : {}),
       ...(enabled && !active ? { resumesAt: "08:00" } : {})
     };
   });

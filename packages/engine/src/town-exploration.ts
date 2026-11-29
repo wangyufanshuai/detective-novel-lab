@@ -144,10 +144,10 @@ export function planTownArrival(world: WorldState, map: TownMapPack, binding: To
  * server must atomically store this world, session and durable action receipt.
  * A same-place observation must not call the engine's steps=0 path (which ticks).
  */
-export function executeTownArrival(world: WorldState & { persistentRuntime: PersistentTownRuntime }, events: WorldEvent[], map: TownMapPack, binding: TownExplorationBinding, state: TownExplorationState, input: Parameters<typeof planTownArrival>[5]) {
+export function executeTownArrival(world: WorldState & { persistentRuntime: PersistentTownRuntime }, events: WorldEvent[], map: TownMapPack, binding: TownExplorationBinding, state: TownExplorationState, input: Parameters<typeof planTownArrival>[5], options: { candidateEveryTicks?: number } = {}) {
   const plan = planTownArrival(world, map, binding, state, world.persistentRuntime, input);
   const result = plan.steps > 0
-    ? advancePersistentTownTick(world, events, { ...TOWN_PLAY_TICK_POLICY, steps: plan.steps, status: "paused" })
+    ? advancePersistentTownTick(world, events, { ...TOWN_PLAY_TICK_POLICY, ...options, steps: plan.steps, status: "paused" })
     : { world: structuredClone(world), runtime: structuredClone(world.persistentRuntime), events: [] as WorldEvent[] };
   const nextWorld = result.world as WorldState & { persistentRuntime: PersistentTownRuntime };
   nextWorld.persistentRuntime = result.runtime;

@@ -1495,6 +1495,21 @@ function addRuntimeObservation(
   return observation;
 }
 
+const appendedIds = new WeakMap<readonly unknown[], { size: number; ids: Set<string> }>();
+
+function appendUnique<T>(items: T[], item: T, idFor: (value: T) => string) {
+  let index = appendedIds.get(items);
+  if (!index || index.size !== items.length) {
+    index = { size: items.length, ids: new Set(items.map(idFor)) };
+    appendedIds.set(items, index);
+  }
+  const id = idFor(item);
+  if (index.ids.has(id)) return;
+  items.push(item);
+  index.ids.add(id);
+  index.size++;
+}
+
 function addRuntimeMemory(
   world: RuntimeWorld,
   event: WorldEvent,
@@ -1518,9 +1533,9 @@ function addRuntimeMemory(
     challengeableEvidenceIds: options.challengeableEvidenceIds || (event.evidenceId ? [event.evidenceId] : [])
   };
   world.memories ||= [];
-  if (!world.memories.some((item) => item.id === memory.id)) world.memories.push(memory);
+  appendUnique(world.memories, memory, item => item.id);
   const npc = world.npcs.find((item) => item.id === npcId);
-  if (npc && !npc.memoryEventIds.includes(event.id)) npc.memoryEventIds.push(event.id);
+  if (npc) appendUnique(npc.memoryEventIds, event.id, id => id);
   return memory;
 }
 
@@ -3190,7 +3205,7 @@ function selectRiskChainEvents(events: WorldEvent[], pressure: SocialPressure, i
       );
   const fallbackEvidenceByEventId = new Map<string, EvidenceChainItem[]>();
   const fallbackEvidenceByLocationId = new Map<string, EvidenceChainItem[]>();
-  for (const item of runtime?.ruleState?.evidenceChain.items || []) {
+  for (const item of index ? [] : runtime?.ruleState?.evidenceChain.items || []) {
     for (const eventId of item.sourceEventIds) {
       const items = fallbackEvidenceByEventId.get(eventId) || [];
       items.push(item);
@@ -3200,41 +3215,43 @@ function selectRiskChainEvents(events: WorldEvent[], pressure: SocialPressure, i
     locationItems.push(item);
     fallbackEvidenceByLocationId.set(item.locationId, locationItems);
   }
+  const evidenceByEventId = index?.evidenceByEventId ?? fallbackEvidenceByEventId;
+  const evidenceByLocationId = index?.evidenceByLocationId ?? fallbackEvidenceByLocationId;
+  const locationQuality = new Map<string, number>();
+  const provenance = (items: EvidenceChainItem[] | undefined) => {
+    let quality = 0;
+    for (const item of items ?? []) {
+      if (item.provenance === "strong" && item.integrity >= 55) return 120;
+      if (item.provenance !== "weak" && item.integrity >= 45) quality = 20;
+    }
+    return quality;
+  };
   const evidenceQuality = (event: WorldEvent) => {
     const cached = index?.evidenceQualityByEventId.get(event.id);
     if (cached !== undefined) return cached;
-    const evidence = Array.from(new Map([
-      ...(index?.evidenceByEventId.get(event.id) || []),
-      ...(index?.evidenceByLocationId.get(event.locationId) || []),
-      ...(fallbackEvidenceByEventId.get(event.id) || []),
-      ...(fallbackEvidenceByLocationId.get(event.locationId) || [])
-    ].map((item) => [item.id, item])).values());
-    const strong = evidence.some((item) => item.provenance === "strong" && item.integrity >= 55);
-    const reviewable = evidence.some((item) => item.provenance !== "weak" && item.integrity >= 45);
+    let atLocation = locationQuality.get(event.locationId);
+    if (atLocation === undefined) {
+      atLocation = provenance(evidenceByLocationId.get(event.locationId));
+      locationQuality.set(event.locationId, atLocation);
+    }
     const sourceBacked = event.tags.includes("source_backed") || event.tags.includes("persistent-source-backed");
-    const score = (strong ? 100 : 0) + (reviewable ? 20 : 0) + (sourceBacked ? 5 : 0) + (event.type === "forensic_clue" ? 10 : 0);
+    const score = Math.max(atLocation, provenance(evidenceByEventId.get(event.id))) + (sourceBacked ? 5 : 0) + (event.type === "forensic_clue" ? 10 : 0);
     index?.evidenceQualityByEventId.set(event.id, score);
     return score;
   };
-  const related = relatedSource
-    // Routine output is not automatically investigative evidence. A later
-    // investigation must explicitly establish any connection to a case.
-    .filter(event => event.type !== "work")
-    // Evidence quality walks provenance lists. Score each event once, keeping
-    // the same ordering and tie breaks as the full comparator.
-    .map(event => ({
-      event,
-      quality: evidenceQuality(event),
-      minute: index?.eventMinuteById.get(event.id) ?? eventMinuteValue(event)
-    }))
-    .sort((a, b) => b.quality - a.quality || a.minute - b.minute || a.event.id.localeCompare(b.event.id))
-    .map(({ event }) => event);
   const stageOrder = ["motive", "means", "opportunity", "cover-up", "memory", "exclusion", "context"];
-  const selected: WorldEvent[] = [];
-  for (const stage of stageOrder) {
-    const event = related.find((item) => chainStageForEvent(item) === stage && !selected.some((existing) => existing.id === item.id));
-    if (event) selected.push(event);
+  const bestByStage = new Map<string, { event: WorldEvent; quality: number; minute: number }>();
+  for (const event of relatedSource) {
+    if (event.type === "work") continue;
+    const stage = chainStageForEvent(event);
+    const quality = evidenceQuality(event);
+    const minute = index?.eventMinuteById.get(event.id) ?? eventMinuteValue(event);
+    const best = bestByStage.get(stage);
+    if (!best || (best.quality - quality || minute - best.minute || event.id.localeCompare(best.event.id)) < 0) {
+      bestByStage.set(stage, { event, quality, minute });
+    }
   }
+  const selected = stageOrder.flatMap(stage => bestByStage.get(stage)?.event ?? []);
   for (const eventId of pressure.sourceEventIds) {
     // Only the first eight selected events are observable. Do not look up
     // thousands of additional source events that would be sliced off below.
