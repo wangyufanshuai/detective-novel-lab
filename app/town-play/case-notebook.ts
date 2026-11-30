@@ -42,9 +42,12 @@ export function casePeople(c: TownCaseView, residents: TownPlayView["residents"]
 }
 
 /** Where a case resident stands on their public appointment, or null when there is none. */
-export function casePersonWhere(person: TownCasePersonView, label: (sceneId: string) => string) {
+export function casePersonWhere(person: TownCasePersonView, label: (sceneId: string) => string, now?: string) {
   const place = person.headingSceneId && label(person.headingSceneId).replace(/^河湾/, "");
   if (person.present && place) return `已在${place}`;
+  // HH:MM strings compare in order within one day; the night pause clears the appointment.
+  if (place && person.arrivesBy && now && now >= person.arrivesBy) return `应已到${place}`;
+  if (place && person.arrivesBy) return `约 ${person.arrivesBy} 到${place}`;
   if (place) return `正前往${place}`;
   if (person.resumesAt) return `夜里歇下 · 明早 ${person.resumesAt} 再去`;
   return null;

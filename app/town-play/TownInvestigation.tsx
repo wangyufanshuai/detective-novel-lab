@@ -98,6 +98,8 @@ export function TownCaseBook({ investigation: c, residents, disabled, command, i
 }
 
 type TrackerProps = {
+  /** Town clock, HH:MM. */
+  now?: string;
   commission?: TownCommissionView | null;
   investigation: TownCaseView | null;
   series?: TownCaseSeriesView | null;
@@ -131,7 +133,7 @@ export function caseNextStep(c: TownCaseView | null, commission?: TownCommission
   return { title: c.title, hint: "整理动机、手法与时间，在案件本里提交结论。" };
 }
 
-export function TownCaseTracker({ investigation: active, commission, series, places, onMark, onOpenBook, onOpenBoard }: TrackerProps) {
+export function TownCaseTracker({ investigation: active, commission, series, places, onMark, onOpenBook, onOpenBoard, now }: TrackerProps) {
   // A finished case steps aside for the next commission.
   const c = commission && active?.solved ? null : active;
   const [open, setOpen] = useState(true);
@@ -148,6 +150,12 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
   // Only the appointments still worth a walk: witnesses not yet asked, keepers still awaited.
   const duties = c && !c.solved ? (c.casePeople ?? []).filter(p => caseKeeperAwaited(c, p) || (p.kinds.includes("witness") && !c.questionedIds.includes(p.npcId))).slice(0, 4) : [];
   const awaited = (sceneId: string) => c?.casePeople?.find(p => p.headingSceneId === sceneId && caseKeeperAwaited(c, p));
+  const waitNote = (sceneId: string) => {
+    const keeper = awaited(sceneId);
+    if (!keeper) return null;
+    if (keeper.arrivesBy && now && now >= keeper.arrivesBy) return `${keeper.name}应已到，去看看`;
+    return `等${keeper.name}到场${keeper.arrivesBy ? ` · 约 ${keeper.arrivesBy}` : ""}`;
+  };
   return <section className={styles.tracker} aria-label="案件进度" data-open={open} data-solved={c?.solved ?? false}>
     <button className={styles.trackerHead} aria-expanded={open} onClick={() => setOpen(v => !v)}>
       <span className={styles.eyebrow}>{c ? (c.solved ? "已归档" : `调查中 · ${c.ordinal}`) : commission ? commissionLabel(commission) : "河湾"}{series && ` · 已结 ${closedCount}/${series.cases.length}`}</span>
@@ -158,8 +166,8 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
     {open && <div className={styles.trackerBody}>
       <p>{step.hint}</p>
       {warning && <p className={styles.trackerWarn} role="status">{warning}</p>}
-      {leads.length > 0 && <ul>{leads.map(lead => <li key={lead.sceneId}><button onClick={() => onMark(lead.sceneId)} aria-label={`在地图上标记${label(lead.sceneId)}${lead.open ? `，${lead.open} 处待核对` : ""}`}><span aria-hidden="true">◇</span>{label(lead.sceneId).replace(/^河湾/, "")}{lead.open > 0 && <small aria-hidden="true">{lead.open}</small>}</button>{awaited(lead.sceneId) && <em className={styles.trackerWait}>等{awaited(lead.sceneId)!.name}到场</em>}</li>)}</ul>}
-      {duties.length > 0 && <ol className={styles.trackerPeople} aria-label="案件相关人">{duties.map(p => <li key={p.npcId} data-present={p.present}><strong>{p.name}</strong><span>{casePersonWhere(p, label) ?? p.role}</span></li>)}</ol>}
+      {leads.length > 0 && <ul>{leads.map(lead => <li key={lead.sceneId}><button onClick={() => onMark(lead.sceneId)} aria-label={`在地图上标记${label(lead.sceneId)}${lead.open ? `，${lead.open} 处待核对` : ""}`}><span aria-hidden="true">◇</span>{label(lead.sceneId).replace(/^河湾/, "")}{lead.open > 0 && <small aria-hidden="true">{lead.open}</small>}</button>{waitNote(lead.sceneId) && <em className={styles.trackerWait}>{waitNote(lead.sceneId)}</em>}</li>)}</ul>}
+      {duties.length > 0 && <ol className={styles.trackerPeople} aria-label="案件相关人">{duties.map(p => <li key={p.npcId} data-present={p.present}><strong>{p.name}</strong><span>{casePersonWhere(p, label, now) ?? p.role}</span></li>)}</ol>}
       {c && <div className={styles.trackerFoot}><span>证词 {c.questionedIds.length} · 更正 {c.conversations.filter(line => line.corrected).length}</span><span><button className={styles.textButton} onClick={onOpenBoard}>看板 <kbd>B</kbd></button><button className={styles.textButton} onClick={onOpenBook}>案件本 <kbd>K</kbd></button></span></div>}
     </div>}
   </section>;

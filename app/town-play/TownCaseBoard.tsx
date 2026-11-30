@@ -14,6 +14,8 @@ type Props = {
   places: Array<{ id: string; label: string }>;
   openBook: (tab: "clues" | "testimony" | "theory" | "ending") => void;
   onMark?: (sceneId: string) => void;
+  /** Town clock, HH:MM, to tell a due appointment from one still on the way. */
+  now?: string;
 };
 type Pick = { kind: "person" | "clue"; id: string } | null;
 type Line = { key: string; x1: number; y1: number; x2: number; y2: number; corrected: boolean; active: boolean };
@@ -24,7 +26,7 @@ const fallbackPlaces = [
 ];
 
 /** Corkboard view of one case. Reads only the public case view and the local draft. */
-export function TownCaseBoard({ investigation: c, residents, places, openBook, onMark }: Props) {
+export function TownCaseBoard({ investigation: c, residents, places, openBook, onMark, now }: Props) {
   const canvas = useRef<HTMLDivElement>(null);
   const [pick, setPick] = useState<Pick>(null);
   // Phones start with the "still to meet" directory folded so the board stays short.
@@ -100,7 +102,7 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
   const toggle = (next: NonNullable<Pick>) => { townSound().play("pin"); setPick(old => old?.kind === next.kind && old.id === next.id ? null : next); };
 
   const card = (p: { id: string; name: string; role: string; witness: boolean }) => {
-    const seen = resident(p.id), corrected = said(p.id).filter(l => l.corrected).length, appointment = duty(p.id), where = appointment && casePersonWhere(appointment, placeLabel);
+    const seen = resident(p.id), corrected = said(p.id).filter(l => l.corrected).length, appointment = duty(p.id), where = appointment && casePersonWhere(appointment, placeLabel, now);
     return <button key={p.id} data-board-person={p.id} aria-pressed={pick?.kind === "person" && pick.id === p.id} data-linked={linked("person", p.id)}
       className={styles.boardCard} onClick={() => toggle({ kind: "person", id: p.id })}>
       <span className={styles.boardPin} aria-hidden="true" />
@@ -166,7 +168,7 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
     </div>
 
     <section className={styles.boardFocus} aria-live="polite" aria-label="对照">
-      {focusedPerson && <div className={styles.boardSighting}><p>{focusedAppointment && caseKeeperAwaited(c, focusedAppointment) ? `${focusedPerson.name}保管着${placeLabel(focusedAppointment.headingSceneId!).replace(/^河湾/, "")}里待查的东西，等其到场才能搜查。` : focusedAppointment?.present ? `${focusedPerson.name}已在${placeLabel(focusedAppointment.headingSceneId!).replace(/^河湾/, "")}，可以当面问话。` : focusedAppointment && casePersonWhere(focusedAppointment, placeLabel) ? `${focusedPerson.name}${casePersonWhere(focusedAppointment, placeLabel)}。${focusedAppointment.headingSceneId ? "到那里当面问话。" : ""}` : `${focusedPerson.sighting}。地点是目击记录，居民可能已经离开。`}</p>{focusedPerson.sceneId && onMark && <button type="button" className={styles.textButton} onClick={() => onMark(focusedPerson.sceneId!)} aria-label={`标记${focusedPerson.name}上次目击地点`}>标记目击地点 →</button>}</div>}
+      {focusedPerson && <div className={styles.boardSighting}><p>{focusedAppointment && caseKeeperAwaited(c, focusedAppointment) ? `${focusedPerson.name}保管着${placeLabel(focusedAppointment.headingSceneId!).replace(/^河湾/, "")}里待查的东西，等其到场才能搜查。` : focusedAppointment?.present ? `${focusedPerson.name}已在${placeLabel(focusedAppointment.headingSceneId!).replace(/^河湾/, "")}，可以当面问话。` : focusedAppointment && casePersonWhere(focusedAppointment, placeLabel, now) ? `${focusedPerson.name}${casePersonWhere(focusedAppointment, placeLabel, now)}。${focusedAppointment.headingSceneId ? "到那里当面问话。" : ""}` : `${focusedPerson.sighting}。地点是目击记录，居民可能已经离开。`}</p>{focusedPerson.sceneId && onMark && <button type="button" className={styles.textButton} onClick={() => onMark(focusedPerson.sceneId!)} aria-label={`标记${focusedPerson.name}上次目击地点`}>标记目击地点 →</button>}</div>}
       {!pick && <p className={styles.quiet}>选中一个人或一件物证。红线是物证改正了说法，虚线是出示过但没有改变说法。</p>}
       {pick && !focusLines.length && <p className={styles.quiet}>{pick.kind === "person" ? `还没有和${name(pick.id)}谈过。${focusedAppointment?.headingSceneId ? "" : "走到其所在地点，上前交谈。"}` : `还没有拿「${clueTitle(pick.id)}」核对任何人的说法。`}</p>}
       {focusLines.map(l => <article key={l.id} data-corrected={l.corrected}>
