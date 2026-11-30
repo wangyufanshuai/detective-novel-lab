@@ -151,12 +151,16 @@ export function createResidentMotion(people: Map<string, THREE.Object3D>, data: 
       }
     }
   }
-  function constrainPlayer(from: TownPoint, next: TownPoint): TownPoint {
+  function constrainPlayer(from: TownPoint, next: TownPoint, valid?: (x: number, y: number) => boolean): TownPoint {
     // Permit escape from an overlapping restored position; never trap the player.
-    for (const local of locals.values()) {
-      if (distance(next, local.position) < RESIDENT_RADIUS + data.player.radius && distance(next, local.position) < distance(from, local.position)) return [...from];
-    }
-    return next;
+    const blocker = (p: TownPoint) => [...locals.values()].find(local => distance(p, local.position) < RESIDENT_RADIUS + data.player.radius && distance(p, local.position) < distance(from, local.position));
+    const hit = blocker(next);
+    if (!hit) return next;
+    // Slide around the resident like along a wall: keep only the step's tangential part.
+    const nx = from[0] - hit.position[0], ny = from[1] - hit.position[1], n = Math.hypot(nx, ny) || 1;
+    const dx = next[0] - from[0], dy = next[1] - from[1], inward = (dx * nx + dy * ny) / n;
+    const slid: TownPoint = [from[0] + dx - inward * nx / n, from[1] + dy - inward * ny / n];
+    return !blocker(slid) && (!valid || valid(...slid)) ? slid : [...from];
   }
   function weather(rain: number, fog: number, umbrella: number) { air.rain = rain; air.fog = fog; air.umbrella = umbrella; }
   const actors = () => [...locals].map(([actorId, local]) => ({ id: actorId, object: local.actor, seed: Number(actorId.slice(-2)) || 1 }));

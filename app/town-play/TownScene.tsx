@@ -237,7 +237,7 @@ export default function TownScene(props: Props) {
         const forward = new THREE.Vector2(-12, 23).normalize();
         // Tap or click the street to walk there; any direction key takes over.
         // The route's last point is the tap; earlier ones are corners around buildings.
-        let tapTarget: TownPoint | null = null, tapRoute: TownPoint[] = [], tapStuck = 0, tapStart: { id: number; x: number; y: number; at: number } | null = null;
+        let tapTarget: TownPoint | null = null, tapRoute: TownPoint[] = [], tapStuck = 0, tapDodge = 0, tapDodges = 0, tapStart: { id: number; x: number; y: number; at: number } | null = null;
         const tapRay = new THREE.Raycaster(), tapNdc = new THREE.Vector2(), tapPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), tapHit = new THREE.Vector3();
         renderer.domElement.addEventListener("pointerdown", event => {
           tapStart = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() } : null;
@@ -253,7 +253,7 @@ export default function TownScene(props: Props) {
           if (!tapRay.ray.intersectPlane(tapPlane, tapHit)) return;
           const route = nav.path(position, [tapHit.x, -tapHit.z]);
           if (!route?.length) return;
-          tapRoute = route; tapTarget = route[route.length - 1]; tapStuck = 0;
+          tapRoute = route; tapTarget = route[route.length - 1]; tapStuck = 0; tapDodge = 0; tapDodges = 0;
         }, { signal: abort.signal });
         let previous = performance.now(), lastRender = previous, lastUpdate = 0, phase = 0, verticalSize = 22, viewShift = 0;
         const cadence = createRefreshCadence();
@@ -322,17 +322,24 @@ export default function TownScene(props: Props) {
             tapDistance = Math.hypot(waypoint[0] - position[0], waypoint[1] - position[1]);
             if (tapRoute.length === 1 && tapDistance < .3) { tapTarget = null; tapRoute = []; }
             else direction.set((waypoint[0] - position[0]) / tapDistance, (waypoint[1] - position[1]) / tapDistance);
+            // Sidestep a resident standing on the route: veer to one side for a moment, then head on.
+            if (tapDodge > 0) {
+              const side = tapDodges % 2 ? 1 : -1;
+              direction.set(direction.x * .35 - direction.y * side, direction.y * .35 + direction.x * side).normalize();
+              tapDodge -= delta;
+            }
           }
           const speed = settings.paused || settings.overview ? 0 : data.player.speed;
-          const next = motion.constrainPlayer(position, nav.move(position, direction.x * speed * delta, direction.y * speed * delta));
+          const next = motion.constrainPlayer(position, nav.move(position, direction.x * speed * delta, direction.y * speed * delta), nav.valid);
           const moving = Math.hypot(next[0] - position[0], next[1] - position[1]) > .001;
           position = next;
           if (tapTarget) {
             // Walls slide the walker; give up once a few frames make no headway.
             const progress = waypoint ? tapDistance - Math.hypot(waypoint[0] - position[0], waypoint[1] - position[1]) : 0;
-            tapStuck = progress > speed * delta * .2 ? 0 : tapStuck + 1;
-            // A resident in the way can still block; give up rather than push forever.
-            if (tapStuck > 8) { tapTarget = null; tapRoute = []; }
+            tapStuck = tapDodge > 0 || progress > speed * delta * .2 ? 0 : tapStuck + 1;
+            // Try each side twice before giving up; walls and a crowd can still block the way.
+            if (tapStuck > 8 && tapDodges < 4) { tapDodge = .4; tapDodges++; tapStuck = 0; }
+            else if (tapStuck > 8) { tapTarget = null; tapRoute = []; }
           }
           const closest = data.destinations.map(place => ({ place, distance: Math.hypot(place.entrance[0] - position[0], place.entrance[1] - position[1]) })).sort((a, b) => a.distance - b.distance)[0];
           const currentArea = data.destinations.find(place => place.id === areaId);
