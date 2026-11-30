@@ -1,8 +1,13 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { ok } from "@/app/api/v1/_utils";
 import { getAiModelName } from "@/lib/world/ai";
 import { worldRepository } from "@/lib/world/repository";
+import { RIVERBEND_SAVE_STORAGE_VERSION } from "@/lib/world/riverbend-save-codec";
 
 export async function GET() {
+  const serviceBuild = process.env.SERVICE_BUILD_ID?.trim() || process.env.VERCEL_GIT_COMMIT_SHA?.trim()
+    || (await readFile(path.join(process.cwd(), ".next", "BUILD_ID"), "utf8").catch(() => undefined))?.trim();
   return ok({
     service: "detective-town",
     mode: "local-first",
@@ -23,6 +28,8 @@ export async function GET() {
       benchmarkDashboard: true,
       staticDemo: true
     },
-    version: "v1"
+    version: "v1",
+    storageEncoding: RIVERBEND_SAVE_STORAGE_VERSION,
+    serviceBuild
   });
 }

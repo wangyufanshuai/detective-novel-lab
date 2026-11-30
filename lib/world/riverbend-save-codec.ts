@@ -5,6 +5,7 @@ import type { WorldState } from "@/packages/engine/src/world-types";
 
 type RuntimeWorld = WorldState & { persistentRuntime?: PersistentTownRuntime };
 const storage = "riverbend.deflate.v1";
+export const RIVERBEND_SAVE_STORAGE_VERSION = storage;
 
 /** The revision remains queryable by the existing SQLite CAS predicate. */
 export function encodeRiverbendWorldSave(world: RuntimeWorld) {

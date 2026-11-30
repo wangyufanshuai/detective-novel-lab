@@ -2,6 +2,10 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { decodeWorldSave, encodeRiverbendWorldSave } from "./riverbend-save-codec";
+import { splitTownPlayMemories } from "./riverbend-play-window";
+import { deflateSync, inflateSync } from "node:zlib";
+import { deserialize, serialize } from "node:v8";
+import type { MemoryRecord } from "@/packages/engine/src/world-types";
 import { assertBoundRecordWrite, assertWorldWrite, canAccessWorld, hasPrivateWorldRegistry } from "./private-world-access.ts";
 import type {
   PackageCatalogDetail,
@@ -155,6 +159,12 @@ export function getDb() {
       created_at text not null
     );
     create index if not exists idx_world_events_world on world_events(world_id);
+    create table if not exists riverbend_memory_archive (
+      world_id text not null references worlds(id) on delete cascade,
+      command_revision integer not null,
+      records blob not null,
+      primary key (world_id, command_revision)
+    );
     create table if not exists cases (
       id text primary key,
       world_id text not null,
@@ -554,13 +564,14 @@ export const worldRepository = {
     return input.world;
   },
 
-  saveWorldBundleIfRuntimeRevision(input: { world: WorldState; events?: WorldEvent[]; activeCase?: CaseFromLog | null; expectedRevision: number; compactRiverbend?: boolean }) {
+  saveWorldBundleIfRuntimeRevision(input: { world: WorldState; events?: WorldEvent[]; activeCase?: CaseFromLog | null; expectedRevision: number; compactRiverbend?: boolean; protectedEventIds?: string[] }) {
     const db = getDb();
-    const saveBundle = db.transaction(({ world, events = [], activeCase = null, expectedRevision, compactRiverbend }: typeof input) => {
+    const saveBundle = db.transaction(({ world, events = [], activeCase = null, expectedRevision, compactRiverbend, protectedEventIds }: typeof input) => {
       assertWorldWrite(db, world.id);
       for (const event of events) assertBoundRecordWrite(db, "world_events", event.id, event.worldId);
       if (activeCase) assertBoundRecordWrite(db, "cases", activeCase.id, activeCase.worldId);
       const now = new Date().toISOString();
+      const working = compactRiverbend ? splitTownPlayMemories(world, protectedEventIds) : { world, archived: [] };
       const result = db.prepare(
         `update worlds
          set data = @data, updated_at = @updatedAt
@@ -568,11 +579,15 @@ export const worldRepository = {
            and coalesce(json_extract(data, '$.persistentRuntime.commandRevision'), 0) = @expectedRevision`
       ).run({
         id: world.id,
-        data: compactRiverbend ? encodeRiverbendWorldSave(world) : JSON.stringify(world),
+        data: compactRiverbend ? encodeRiverbendWorldSave(working.world) : JSON.stringify(world),
         updatedAt: world.updatedAt,
         expectedRevision
       });
       if (result.changes !== 1) return false;
+      if (working.archived.length) {
+        db.prepare("insert into riverbend_memory_archive (world_id, command_revision, records) values (?, ?, ?)")
+          .run(world.id, expectedRevision + 1, deflateSync(serialize(working.archived), { level: 1 }));
+      }
       const saveEventStatement = db.prepare(
         `insert or replace into world_events (id, world_id, data, created_at)
          values (@id, @worldId, @data, @createdAt)`
@@ -724,6 +739,38 @@ export const worldRepository = {
     return (getDb().prepare("select id, data from world_events where world_id = ? order by id asc").all(worldId) as Row[]).map(
       (row) => JSON.parse(row.data) as WorldEvent
     );
+  },
+
+  getTownPlayEvents(worldId: string, pinned: string[], limit: number) {
+    const db = getDb();
+    if (!canAccessWorld(db, worldId)) return [];
+    const rows = db.prepare(`
+      with recent as (
+        select id, data from world_events where world_id = ?
+          and not exists (select 1 from json_each(data, '$.tags') where value = 'riverbend-authored-history')
+        order by rowid desc limit ?
+      )
+      select id, data from recent
+      union
+      select id, data from world_events where world_id = ? and id in (select value from json_each(?))
+      order by id
+    `).all(worldId, limit, worldId, JSON.stringify(pinned)) as Row[];
+    return rows.map(row => JSON.parse(row.data) as WorldEvent);
+  },
+
+  getEventsById(worldId: string, ids: string[]): WorldEvent[] {
+    const db = getDb();
+    if (!ids.length || !canAccessWorld(db, worldId)) return [];
+    const rows = db.prepare("select data from world_events where world_id = ? and id in (select value from json_each(?)) order by id")
+      .all(worldId, JSON.stringify(ids)) as Row[];
+    return rows.map(row => JSON.parse(row.data) as WorldEvent);
+  },
+
+  getRiverbendArchivedMemories(worldId: string): MemoryRecord[] {
+    const db = getDb();
+    if (!canAccessWorld(db, worldId)) return [];
+    const rows = db.prepare("select records from riverbend_memory_archive where world_id = ? order by command_revision").all(worldId) as { records: Buffer }[];
+    return rows.flatMap(({ records }) => deserialize(inflateSync(records)) as MemoryRecord[]);
   },
 
   saveCase(caseFromLog: CaseFromLog) {

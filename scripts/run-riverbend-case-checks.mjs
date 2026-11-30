@@ -47,7 +47,7 @@ try {
   const people = view.investigation.casePeople;
   const personIds = [...new Set([...Object.keys(b.script.statements), ...b.script.targets.flatMap(target => target.needsPresent ? [target.needsPresent] : [])])];
   assert.deepEqual(people?.map(person => person.npcId).sort(), personIds.sort(), "Case people must cover every interview and custodial role");
-  assert(people.every(person => Object.keys(person).sort().join(",") === "headingSceneId,kinds,name,npcId,present,role,sceneId"));
+  assert(people.every(person => Object.keys(person).sort().join(",") === "arrivesBy,headingSceneId,kinds,name,npcId,present,role,sceneId"));
   assert.deepEqual(people.find(person => person.npcId === "rb-gu-yuanshan").kinds, ["witness", "keeper"]);
   assert.deepEqual(commandTownPlay(credentials, opened).view.investigation.casePeople, people);
   check("case-people-complete-deduplicated-whitelist-and-replay");
@@ -122,7 +122,11 @@ try {
   const present = () => lateView.residents.some(person => person.npcId === custodian && person.visibility === "observed");
   while (lateView.time < "20:00") lateAct({ kind: "wait", minutes: 60 });
   assert.equal(location(), "house-north-c");
-  lateAct({ kind: "case-open" });
+  const lateOpen = lateCommand({ kind: "case-open" });
+  lateView = commandTownPlay(late, lateOpen).view;
+  const deadline = lateView.investigation.casePeople.find(person => person.npcId === custodian).arrivesBy;
+  assert.match(deadline, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
+  assert(deadline > lateView.time);
   assert.notEqual(location(), "station", "Opening the case teleported the custodian");
   // Emulate a notebook saved by a release that never persisted a case schedule.
   withPrivateWorldAccess(lateView.worldId, () => {
@@ -135,6 +139,7 @@ try {
   assert.equal(present(), false, "The station custodian was observed before he could walk there");
   const custodianView = () => lateView.investigation.casePeople.find(person => person.npcId === custodian);
   assert.equal(custodianView().headingSceneId, "station");
+  assert.equal(custodianView().arrivesBy, deadline, "The appointment deadline must not drift with the clock");
   assert.equal(custodianView().sceneId, null);
   assert.equal(custodianView().present, false);
   assert.throws(() => commandTownPlay(late, lateCommand(cabinet)), error => error.code === "INVESTIGATION_ACTION");
@@ -142,6 +147,7 @@ try {
   assert(present(), "The active case did not bring the off-shift custodian back to the station");
   assert.equal(custodianView().present, true);
   assert.equal(custodianView().sceneId, "station");
+  assert.equal(custodianView().arrivesBy, lateView.time, "Seeing the custodian confirms attendance");
   const ready = structuredClone(lateView);
   repository.closeDatabase();
   assert.deepEqual(readTownPlay(late), ready);
@@ -153,14 +159,19 @@ try {
   assert(!JSON.stringify(lateView).includes("caseDestinations"), "The private case schedule was serialized to the client");
   lateAct({ kind: "arrive", sceneId: "inn" });
   assert.equal(custodianView().sceneId, null, "A prior sighting is not a current scene");
+  assert.equal(custodianView().arrivesBy, ready.time, "The last confirmation may persist without revealing current whereabouts");
+  assert.equal(commandTownPlay(late, lateOpen).view.investigation.casePeople.find(person => person.npcId === custodian).arrivesBy, deadline);
   while (lateView.time < "23:00") lateAct({ kind: "wait", minutes: 15 });
   assert.equal(custodianView().headingSceneId, null);
   assert.equal(custodianView().resumesAt, "08:00");
+  assert.equal(custodianView().arrivesBy, undefined);
   assert.equal(custodianView().present, false);
   lateAct({ kind: "rest" });
   assert.equal(`${lateView.day} ${lateView.time}`, "2 08:00");
   assert.equal(location(), "house-north-c", "The active case prevented the custodian from going home overnight");
   assert.equal(custodianView().headingSceneId, "station");
+  assert.match(custodianView().arrivesBy, /^\d{2}:\d{2}$/);
+  assert(custodianView().arrivesBy > "08:00" && custodianView().arrivesBy < "09:30");
   assert.equal(custodianView().resumesAt, undefined);
   lateAct({ kind: "arrive", sceneId: "station" });
   lateAct({ kind: "wait", minutes: 15 });

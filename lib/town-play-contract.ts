@@ -13,6 +13,8 @@ export type TownCasePersonView = {
   headingSceneId: string | null;
   /** The player can see this resident at the assigned scene. */
   present: boolean;
+  /** HH:MM appointment estimate, or the first same-day time confirmed by the player. */
+  arrivesBy?: string;
   resumesAt?: "08:00";
 };
 
