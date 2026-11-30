@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TownCaseAction, TownPlayView } from "@/lib/town-play-contract";
 import type { TownContact } from "./town-interaction";
 import styles from "./town-play.module.css";
@@ -23,8 +23,8 @@ const greetings: Record<string, string> = {
   "rb-jiang-zhi": "在镇上慢慢走吧。有空听听每个人的说法，再写进自己的手记。",
 };
 
-export function TownStreetConversation({ person, view, disabled, command, openBook, close }: {
-  person: TownContact; view: TownPlayView | null; disabled: boolean;
+export function TownStreetConversation({ person, indoors = false, view, disabled, command, openBook, close }: {
+  person: TownContact; indoors?: boolean; view: TownPlayView | null; disabled: boolean;
   command: (action: TownCaseAction) => Promise<boolean>; openBook: () => void; close: () => void;
 }) {
   const [fresh, setFresh] = useState(false);
@@ -35,10 +35,16 @@ export function TownStreetConversation({ person, view, disabled, command, openBo
   const present = view?.sceneId === person.sceneId && view.residents.some(p => p.actorId === person.actorId && p.npcId === person.npcId && p.visibility === "observed" && p.sceneId === view.sceneId);
   const entry = c ? [...c.conversations].reverse().find(line => line.characterId === person.npcId) : null;
   const original = c?.conversations.find(line => line.characterId === person.npcId && !line.evidenceId);
-  const ask = async (action: TownCaseAction) => { if (await command(action)) setFresh(true); };
-  return <section className={styles.streetSpeech} aria-label={`${person.name}的街角交谈`}>
+  const section = useRef<HTMLElement>(null);
+  // The panel is short; after an answer, bring the words back into view above the evidence picker.
+  const ask = async (action: TownCaseAction) => {
+    if (!await command(action)) return;
+    setFresh(true);
+    section.current?.closest("dialog")?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  return <section ref={section} className={styles.streetSpeech} aria-label={`${person.name}的街角交谈`}>
     <div className={styles.streetWords} aria-live="polite">
-      <span className={styles.eyebrow}>{entry ? entry.corrected ? fresh ? "核对后的说法" : "手记里记下的更正" : entry.evidenceId ? "上次的核对记录" : fresh ? "当面听到的说法" : "手记里记下的原话" : "路上相遇"}</span>
+      <span className={styles.eyebrow}>{entry ? entry.corrected ? fresh ? "核对后的说法" : "手记里记下的更正" : entry.evidenceId ? "上次的核对记录" : fresh ? "当面听到的说法" : "手记里记下的原话" : indoors ? "店里遇见" : "路上相遇"}</span>
       <p>{entry?.answer || greetings[person.npcId] || "你好。先沿着街道走走，认一认河湾的路吧。"}</p>
       {original && entry && original.answer !== entry.answer && <details className={styles.originalStatement}><summary>对照最初记下的原话</summary><p>{original.answer}</p></details>}
       {!present && <p role="status" className={styles.quiet}>对方已离开这次目击地点。先回街道看看吧。</p>}
