@@ -236,7 +236,8 @@ export default function TownScene(props: Props) {
         const right = new THREE.Vector2(23, 12).normalize();
         const forward = new THREE.Vector2(-12, 23).normalize();
         // Tap or click the street to walk there; any direction key takes over.
-        let tapTarget: TownPoint | null = null, tapStuck = 0, tapStart: { id: number; x: number; y: number; at: number } | null = null;
+        // The route's last point is the tap; earlier ones are corners around buildings.
+        let tapTarget: TownPoint | null = null, tapRoute: TownPoint[] = [], tapStuck = 0, tapStart: { id: number; x: number; y: number; at: number } | null = null;
         const tapRay = new THREE.Raycaster(), tapNdc = new THREE.Vector2(), tapPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), tapHit = new THREE.Vector3();
         renderer.domElement.addEventListener("pointerdown", event => {
           tapStart = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() } : null;
@@ -250,7 +251,9 @@ export default function TownScene(props: Props) {
           tapRay.setFromCamera(tapNdc, camera);
           tapPlane.constant = -nav.height(position);
           if (!tapRay.ray.intersectPlane(tapPlane, tapHit)) return;
-          tapTarget = [tapHit.x, -tapHit.z]; tapStuck = 0;
+          const route = nav.path(position, [tapHit.x, -tapHit.z]);
+          if (!route?.length) return;
+          tapRoute = route; tapTarget = route[route.length - 1]; tapStuck = 0;
         }, { signal: abort.signal });
         let previous = performance.now(), lastRender = previous, lastUpdate = 0, phase = 0, verticalSize = 22, viewShift = 0;
         const cadence = createRefreshCadence();
@@ -270,7 +273,7 @@ export default function TownScene(props: Props) {
         }
         // Read-only diagnostics are opt-in; no player position or engine mutation hook is exposed.
         if (diagnostics) {
-          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, residentWeather, umbrellaActors: umbrellas.holders(), interaction, lampPools: lampPools?.count ?? 0, tapTarget: tapTarget ? [...tapTarget] : null, playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
+          Object.defineProperty(container, "townDiagnostics", { configurable: true, get: () => ({ ...stats, get frameMs() { return [...stats.frameMs]; }, get samples() { return samples.map(sample => ({ ...sample })); }, visibleResidents: [...people].filter(([, actor]) => actor.visible).map(([actorId, actor]) => ({ actorId, position: actor.position.toArray(), screenBounds: screenBounds(actor, 1.91) })), residentMotion: motion.snapshot(), umbrellas: { open: umbrellas.open, count: umbrellas.object.count }, residentWeather, umbrellaActors: umbrellas.holders(), interaction, lampPools: lampPools?.count ?? 0, tapTarget: tapTarget ? [...tapTarget] : null, tapRoute: tapRoute.map(point => [...point]), playerScreenBounds: screenBounds(player!, 1.72), conversationActorId: live.current.conversationActorId, cadence: cadence.snapshot(), timeOrigin: performance.timeOrigin, position: [...position], areaId, sourceSha256: manifest.sourceSha256, multiDraw, batching: residents ? { actors: residents.actorCount, meshes: residents.sourceMeshCount, batches: residents.batchCount } : null }) });
         }
         let residentWeather: "clear" | "fog" | "rain" = "clear";
         live.current.onReady(data.destinations, {
@@ -310,11 +313,15 @@ export default function TownScene(props: Props) {
           const direction = right.clone().multiplyScalar(horizontal).addScaledVector(forward, vertical);
           if (direction.lengthSq() > 0) { direction.normalize(); tapTarget = null; }
           else if (settings.paused || settings.overview || settings.conversationActorId) tapTarget = null;
+          if (!tapTarget) tapRoute = [];
           let tapDistance = Infinity;
-          if (tapTarget) {
-            tapDistance = Math.hypot(tapTarget[0] - position[0], tapTarget[1] - position[1]);
-            if (tapDistance < .3) tapTarget = null;
-            else direction.set((tapTarget[0] - position[0]) / tapDistance, (tapTarget[1] - position[1]) / tapDistance);
+          // Pass corners at a looser radius so the walker rounds them without stopping.
+          while (tapRoute.length > 1 && Math.hypot(tapRoute[0][0] - position[0], tapRoute[0][1] - position[1]) < .45) tapRoute.shift();
+          const waypoint = tapRoute[0];
+          if (tapTarget && waypoint) {
+            tapDistance = Math.hypot(waypoint[0] - position[0], waypoint[1] - position[1]);
+            if (tapRoute.length === 1 && tapDistance < .3) { tapTarget = null; tapRoute = []; }
+            else direction.set((waypoint[0] - position[0]) / tapDistance, (waypoint[1] - position[1]) / tapDistance);
           }
           const speed = settings.paused || settings.overview ? 0 : data.player.speed;
           const next = motion.constrainPlayer(position, nav.move(position, direction.x * speed * delta, direction.y * speed * delta));
@@ -322,9 +329,10 @@ export default function TownScene(props: Props) {
           position = next;
           if (tapTarget) {
             // Walls slide the walker; give up once a few frames make no headway.
-            const progress = tapDistance - Math.hypot(tapTarget[0] - position[0], tapTarget[1] - position[1]);
+            const progress = waypoint ? tapDistance - Math.hypot(waypoint[0] - position[0], waypoint[1] - position[1]) : 0;
             tapStuck = progress > speed * delta * .2 ? 0 : tapStuck + 1;
-            if (tapStuck > 8) tapTarget = null;
+            // A resident in the way can still block; give up rather than push forever.
+            if (tapStuck > 8) { tapTarget = null; tapRoute = []; }
           }
           const closest = data.destinations.map(place => ({ place, distance: Math.hypot(place.entrance[0] - position[0], place.entrance[1] - position[1]) })).sort((a, b) => a.distance - b.distance)[0];
           const currentArea = data.destinations.find(place => place.id === areaId);

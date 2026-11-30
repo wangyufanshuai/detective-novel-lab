@@ -173,6 +173,28 @@ test.describe("town-play", () => {
     await page.keyboard.up("d");
   });
 
+  test("a tap behind a building walks around it", async ({ page, isMobile }) => {
+    test.skip(isMobile, "The detour spot is measured for the desktop camera; mobile taps are covered above.");
+    await openTown(page, "/town-play?diagnostics=1");
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    type Diag = { position: [number, number]; tapTarget: [number, number] | null; tapRoute: [number, number][] };
+    const diag = () => page.locator("[data-town-scene]").evaluate(node => {
+      const d = (node as unknown as { townDiagnostics: Diag }).townDiagnostics;
+      return { position: d.position, tapTarget: d.tapTarget, tapRoute: d.tapRoute };
+    });
+    const box = (await page.locator("[data-town-scene] canvas").boundingBox())!;
+    // Down and to the right of the spawn, past the corner of a building.
+    await page.mouse.click(box.x + box.width / 2 + 250, box.y + box.height / 2 + 200);
+    const first = await diag();
+    expect(first.tapRoute.length, "the route turns at least one corner").toBeGreaterThan(1);
+    const target = first.tapTarget!;
+    await expect.poll(async () => (await diag()).tapTarget, { timeout: 60_000 }).toBeNull();
+    const arrived = (await diag()).position;
+    expect(Math.hypot(arrived[0] - target[0], arrived[1] - target[1]), "arrives at the tapped spot").toBeLessThan(1);
+  });
+
   test("every place opens as a room", async ({ page }) => {
     test.setTimeout(480_000);
     await openTown(page);
