@@ -195,6 +195,34 @@ test.describe("town-play", () => {
     expect(Math.hypot(arrived[0] - target[0], arrived[1] - target[1]), "arrives at the tapped spot").toBeLessThan(1);
   });
 
+  test("a lost WebGL context pauses the town and picks up again when restored", async ({ page }) => {
+    await openTown(page, "/town-play?diagnostics=1");
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    const position = () => page.locator("[data-town-scene]").evaluate(node => (node as unknown as { townDiagnostics: { position: [number, number] } }).townDiagnostics.position);
+    const context = (call: "loseContext" | "restoreContext") => page.locator("[data-town-scene] canvas").evaluate((canvas, call) => {
+      const gl = (canvas as HTMLCanvasElement).getContext("webgl2") ?? (canvas as HTMLCanvasElement).getContext("webgl");
+      (window as unknown as { __lose?: WEBGL_lose_context }).__lose ??= gl!.getExtension("WEBGL_lose_context")!;
+      (window as unknown as { __lose: WEBGL_lose_context }).__lose[call]();
+    }, call);
+    const failed = page.getByRole("alert").filter({ hasText: "小镇暂时没有载入" });
+
+    await context("loseContext");
+    await page.waitForTimeout(1500);
+    await expect(failed, "a brief loss is not fatal").toHaveCount(0);
+    await context("restoreContext");
+    const start = await position();
+    await page.keyboard.down("d");
+    await expect.poll(async () => { const p = await position(); return Math.hypot(p[0] - start[0], p[1] - start[1]); }, { timeout: 30_000 }).toBeGreaterThan(.5);
+    await page.keyboard.up("d");
+    await expect(failed).toHaveCount(0);
+
+    // A context that never comes back still ends in the reload notice.
+    await context("loseContext");
+    await expect(failed).toBeVisible({ timeout: 15_000 });
+  });
+
   test("every place opens as a room", async ({ page }) => {
     test.setTimeout(480_000);
     await openTown(page);

@@ -123,12 +123,26 @@ export default function TownScene(props: Props) {
     };
     const observer = new ResizeObserver(resize);
     observer.observe(container); resize();
+    // A GPU reset or a backgrounded tab usually hands the context back within moments;
+    // three.js rebuilds its own state then, so pause instead of failing for good.
+    let contextLost = false, lostTimer = 0, resume = () => {};
     const lost = (event: Event) => {
       event.preventDefault();
-      stopped = true; cancelAnimationFrame(frame);
-      live.current.onError("画面暂时中断，请重新载入小镇。你的手记仍保存在本机。");
+      contextLost = true; cancelAnimationFrame(frame);
+      window.clearTimeout(lostTimer);
+      lostTimer = window.setTimeout(() => {
+        if (!contextLost || stopped) return;
+        stopped = true;
+        live.current.onError("画面暂时中断，请重新载入小镇。你的手记仍保存在本机。");
+      }, 4000);
+    };
+    const restored = () => {
+      if (stopped) return;
+      contextLost = false; window.clearTimeout(lostTimer);
+      resume();
     };
     renderer.domElement.addEventListener("webglcontextlost", lost);
+    renderer.domElement.addEventListener("webglcontextrestored", restored);
     let model: THREE.Group | null = null;
     let residents: ReturnType<typeof batchTownResidents> | null = null;
     let labels: ReturnType<typeof createWorldLabels> | null = null;
@@ -278,13 +292,13 @@ export default function TownScene(props: Props) {
         let residentWeather: "clear" | "fog" | "rain" = "clear";
         live.current.onReady(data.destinations, {
           capture: () => {
-            if (stopped) return null;
+            if (stopped || contextLost) return null;
             renderer.render(scene, camera);
             return renderer.domElement.toDataURL("image/png");
           }
         });
         function tick(now: number) {
-          if (stopped) return;
+          if (stopped || contextLost) return;
           frame = requestAnimationFrame(tick);
           const settings = live.current;
           if (settings.restore && settings.restore.key !== restoredKey) {
@@ -436,6 +450,7 @@ export default function TownScene(props: Props) {
             live.current.onUpdate({ position: [...position], nearby: nav.nearest(position), interaction, moving, areaId });
           }
         }
+        resume = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(tick); };
         frame = requestAnimationFrame(tick);
       } catch (error) {
         if (!stopped && !abort.signal.aborted) live.current.onError(error instanceof Error ? error.message : "小镇未能载入");
@@ -444,7 +459,9 @@ export default function TownScene(props: Props) {
     void load();
     return () => {
       stopped = true; abort.abort(); cancelAnimationFrame(frame); observer.disconnect();
+      window.clearTimeout(lostTimer);
       renderer.domElement.removeEventListener("webglcontextlost", lost);
+      renderer.domElement.removeEventListener("webglcontextrestored", restored);
       residents?.dispose(); labels?.dispose(); lampPools?.dispose();
       if (model) disposeModel(model);
       ring.geometry.dispose(); ring.material.dispose(); marker.geometry.dispose(); marker.material.dispose(); tapMark.geometry.dispose(); tapMark.material.dispose();
