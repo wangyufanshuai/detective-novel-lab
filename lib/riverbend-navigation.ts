@@ -68,8 +68,21 @@ export function createTownNavigator(data: TownNavigationData) {
   const height = (point: TownPoint) => Math.max(.04, ...data.surfaces
     .filter(s => point[0] >= s.bounds[0] && point[0] <= s.bounds[2] && point[1] >= s.bounds[1] && point[1] <= s.bounds[3])
     .map(s => s.height));
+  /**
+   * The shop a tap meant when it landed on a building rather than the street:
+   * the entrance closest to any point along the tap ray (sampled at several
+   * heights, so a tap on the door, the shopfront or the roof all count).
+   */
+  const tapped = (samples: TownPoint[], reach = 5): TownDestination | null => {
+    let result: TownDestination | null = null, best = reach;
+    for (const d of data.destinations) for (const p of samples) {
+      const distance = Math.hypot(p[0] - d.entrance[0], p[1] - d.entrance[1]);
+      if (distance < best) { best = distance; result = d; }
+    }
+    return result;
+  };
   const path = createPathfinder(data.bounds, valid);
-  return { valid, move, nearest, height, path };
+  return { valid, move, nearest, height, path, tapped };
 }
 
 /**

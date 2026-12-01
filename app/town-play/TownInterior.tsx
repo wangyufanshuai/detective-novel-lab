@@ -331,7 +331,8 @@ export function TownInterior(props: Props) {
       for (const el of labels.current?.querySelectorAll<HTMLElement>("[data-anchor]") ?? []) {
         const [ax, ay, az] = (el.dataset.spot && spotAnchors.get(el.dataset.spot)) || el.dataset.anchor!.split(",").map(Number);
         projected.set(ax, ay, az).project(camera);
-        el.style.transform = `translate(${Math.round((projected.x + 1) * container.clientWidth / 2)}px, ${Math.max(36, Math.round((1 - projected.y) * container.clientHeight / 2))}px)`;
+        const half = el.offsetWidth / 2 + 6;
+        el.style.transform = `translate(${Math.round(THREE.MathUtils.clamp((projected.x + 1) * container.clientWidth / 2, half, container.clientWidth - half))}px, ${Math.max(36, Math.round((1 - projected.y) * container.clientHeight / 2))}px)`;
       }
       renderer.render(scene, camera);
     };
@@ -389,7 +390,7 @@ export function TownInterior(props: Props) {
       <p>{slip.text}</p>
       <button className={styles.textButton} onClick={() => setSlip(null)}>收好</button>
     </div>}
-    {touch && <div className={styles.touchPad} data-interior="true" aria-label="室内方向控制">
+    {touch && !slip && <div className={styles.touchPad} data-interior="true" aria-label="室内方向控制">
       {([["w", "↑", "向前走"], ["a", "←", "向左走"], ["s", "↓", "向后走"], ["d", "→", "向右走"]] as const).map(([key, label, name]) => <button key={key} data-key={key} aria-label={name} onPointerDown={e => { e.preventDefault(); press(key, true); }} onPointerUp={() => press(key, false)} onPointerLeave={() => press(key, false)} onPointerCancel={() => press(key, false)}>{label}</button>)}
     </div>}
   </div>;

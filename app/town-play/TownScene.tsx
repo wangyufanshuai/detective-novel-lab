@@ -265,7 +265,18 @@ export default function TownScene(props: Props) {
           tapRay.setFromCamera(tapNdc, camera);
           tapPlane.constant = -nav.height(position);
           if (!tapRay.ray.intersectPlane(tapPlane, tapHit)) return;
-          const route = nav.path(position, [tapHit.x, -tapHit.z]);
+          const goal: TownPoint = [tapHit.x, -tapHit.z];
+          let route = nav.valid(...goal) ? nav.path(position, goal) : null;
+          // A tap on a shopfront or roof lands inside the building: walk to that shop's door instead.
+          if (!route?.length) {
+            const samples: TownPoint[] = [];
+            for (let h = 0; h <= 8; h += .5) {
+              const along = (tapRay.ray.origin.y - h) / -tapRay.ray.direction.y;
+              if (along > 0) samples.push([tapRay.ray.origin.x + tapRay.ray.direction.x * along, -(tapRay.ray.origin.z + tapRay.ray.direction.z * along)]);
+            }
+            const shop = nav.tapped(samples);
+            route = shop ? nav.path(position, shop.entrance) : nav.path(position, goal);
+          }
           if (!route?.length) return;
           tapRoute = route; tapTarget = route[route.length - 1]; tapStuck = 0; tapDodge = 0; tapDodges = 0;
         }, { signal: abort.signal });
@@ -311,7 +322,8 @@ export default function TownScene(props: Props) {
             if (shownView && shownView.assetSha256 !== manifest.asset.sha256) { live.current.onError("手记与小镇模型版本不一致，原记录已保留。"); stopped = true; return; }
             motion.reconcile(shownView?.residents ?? [], position);
           }
-          if (settings.suspended) return;
+          // Inside a shop: drop any half-finished walk so leaving does not resume it.
+          if (settings.suspended) { tapTarget = null; tapRoute = []; return; }
           if (!cadence.shouldRender(now, settings.quality)) return;
           const cpuStart = diagnostics ? performance.now() : 0;
           const delta = THREE.MathUtils.clamp((now - previous) / 1000, 0, .05);
@@ -326,7 +338,8 @@ export default function TownScene(props: Props) {
           const vertical = Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"));
           const direction = right.clone().multiplyScalar(horizontal).addScaledVector(forward, vertical);
           if (direction.lengthSq() > 0) { direction.normalize(); tapTarget = null; }
-          else if (settings.paused || settings.overview || settings.conversationActorId) tapTarget = null;
+          // A brief pause (the server confirming an arrival, a note opened) holds the walk; it does not cancel it.
+          else if (settings.overview || settings.conversationActorId) tapTarget = null;
           if (!tapTarget) tapRoute = [];
           let tapDistance = Infinity;
           // Pass corners at a looser radius so the walker rounds them without stopping.
@@ -347,7 +360,7 @@ export default function TownScene(props: Props) {
           const next = motion.constrainPlayer(position, nav.move(position, direction.x * speed * delta, direction.y * speed * delta), nav.valid);
           const moving = Math.hypot(next[0] - position[0], next[1] - position[1]) > .001;
           position = next;
-          if (tapTarget) {
+          if (tapTarget && !settings.paused) {
             // Walls slide the walker; give up once a few frames make no headway.
             const progress = waypoint ? tapDistance - Math.hypot(waypoint[0] - position[0], waypoint[1] - position[1]) : 0;
             tapStuck = tapDodge > 0 || progress > speed * delta * .2 ? 0 : tapStuck + 1;

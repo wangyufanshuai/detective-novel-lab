@@ -545,6 +545,8 @@
 .interiorSlip h3 { margin: 0; font: 600 18px var(--tp-serif); color: var(--tp-forest-deep); }
 .interiorSlip p { margin: 0; font-size: 13px; line-height: 1.85; }
 .interiorSlip .textButton { justify-self: end; }
+/* The guide card sits along the bottom on narrower screens; lift the slip above it so 收好 stays reachable. */
+@media (max-width: 1100px) { .town:not([data-guide='none']) .interiorSlip { bottom: 280px; } }
 .town > .guide { z-index: 6; }
 /* Stepping through the door: the room opens out of a door-shaped slit where the detective stands. */
 @keyframes interiorIn { from { opacity: .4; clip-path: inset(30% 47% 26% 47% round 4px 4px 0 0); } 35% { opacity: 1; } to { opacity: 1; clip-path: inset(0 0 0 0 round 0); } }

@@ -103,6 +103,13 @@ test.describe("town-play", () => {
     await expect(guide).toContainText("搜查物证", { timeout: 15_000 });
     await expect(guide).not.toContainText("和居民打个招呼");
     await expect(guide).not.toContainText("看一眼全镇");
+    // With the guide card along the bottom, a found-item slip must still be closable (phones especially).
+    await page.getByRole("button", { name: /旧书店/ }).last().click();
+    await page.getByLabel("房间里可以查看的地方").getByRole("button", { name: /展台/ }).click();
+    const slip = page.getByRole("status").filter({ has: page.getByRole("button", { name: "收好" }) });
+    await expect(slip).toBeVisible({ timeout: 15_000 });
+    await slip.getByRole("button", { name: "收好" }).click();
+    await expect(slip).toHaveCount(0);
   });
 
   test("ten-case progress: daily grouping and deadline copy", async ({ page }) => {
@@ -207,6 +214,30 @@ test.describe("town-play", () => {
     await expect.poll(async () => (await diag()).tapTarget, { timeout: 60_000 }).toBeNull();
     const arrived = (await diag()).position;
     expect(Math.hypot(arrived[0] - target[0], arrived[1] - target[1]), "arrives at the tapped spot").toBeLessThan(1);
+  });
+
+  test("a tap on a shopfront walks to that shop's door", async ({ page, isMobile }) => {
+    test.skip(isMobile, "The awning spot is measured for the desktop camera.");
+    await openTown(page, "/town-play?diagnostics=1");
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    type Diag = { position: [number, number]; tapTarget: [number, number] | null };
+    const diag = () => page.locator("[data-town-scene]").evaluate(node => {
+      const d = (node as unknown as { townDiagnostics: Diag }).townDiagnostics;
+      return { position: d.position, tapTarget: d.tapTarget };
+    });
+    const box = (await page.locator("[data-town-scene] canvas").boundingBox())!;
+    // The bookshop awning, up and to the right of the spawn: the ground under it is inside the shop.
+    await page.mouse.click(box.x + box.width / 2 + 260, box.y + box.height / 2 - 420);
+    const books: [number, number] = [0.3, 6.7];
+    const target = (await diag()).tapTarget;
+    expect(target, "the tap is not ignored").not.toBeNull();
+    expect(Math.hypot(target![0] - books[0], target![1] - books[1]), "heads for the bookshop door").toBeLessThan(.01);
+    await expect.poll(async () => (await diag()).tapTarget, { timeout: 60_000 }).toBeNull();
+    const arrived = (await diag()).position;
+    expect(Math.hypot(arrived[0] - books[0], arrived[1] - books[1]), "arrives at the door").toBeLessThan(1);
+    await expect(page.getByText(/旧书店/).last()).toBeVisible();
   });
 
   test("a lost WebGL context pauses the town and picks up again when restored", async ({ page }) => {
