@@ -20,6 +20,7 @@ type Props = {
   command: (action: TownCaseAction) => Promise<boolean>;
   onTalk: (person: TownContact) => void;
   onOpenBook: () => void;
+  onOpenBoard: () => void;
   onExit: () => void;
   /** Book a room for the night (the inn's stairs). */
   onRest?: () => void;
@@ -134,6 +135,7 @@ export function TownInterior(props: Props) {
       if (e.repeat) return;
       if (key === "e") { e.preventDefault(); void act(nearRef.current); }
       if (key === "k" && live.current.view.investigation) { e.preventDefault(); live.current.onOpenBook(); }
+      if (key === "b" && live.current.view.investigation) { e.preventDefault(); live.current.onOpenBoard(); }
       if (key === "escape") { e.preventDefault(); if (slip) setSlip(null); else live.current.onExit(); }
     };
     const up = (e: KeyboardEvent) => keys.current.delete(e.key.toLowerCase());
@@ -360,6 +362,7 @@ export function TownInterior(props: Props) {
       </ul>
       {room.spots.some(s => s.rest) && view.rest && <p className={styles.interiorRest}>{view.rest.open ? `订一间房，睡到第 ${view.rest.wakeDay} 天早上 8 点。夜里居民各自回家，醒来时小镇已经开始新的一天。` : view.rest.reason}</p>}
       <div className={styles.interiorActions}>
+        {c && <button className={styles.textButton} onClick={props.onOpenBoard}>看板 <kbd>B</kbd></button>}
         {c && <button className={styles.textButton} onClick={props.onOpenBook}>案件本 <kbd>K</kbd></button>}
         <button className={styles.primary} onClick={props.onExit}>出门 <kbd>Esc</kbd></button>
       </div>
