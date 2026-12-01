@@ -432,12 +432,14 @@ test.describe("town-play", () => {
     await expect(progress.locator("li[data-state='closed']")).toContainText("第七分钟");
     await expect(progress.locator("li[data-state='active']")).toContainText("借来的凿子");
     await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
     await page.keyboard.press("k");
     const book2 = dialog(page).getByLabel("案件本");
     await expect(book2).toContainText("河湾 · 第二宗");
     await book2.getByRole("button", { name: "整理推断" }).click();
     await expect(book2.getByLabel("谁撬开了募捐箱")).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
     await page.keyboard.press("j");
     // The closed case stays readable from the journal, kept in this browser.
     const shelf = dialog(page).getByLabel("已结案手记", { exact: true });
