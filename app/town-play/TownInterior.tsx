@@ -221,6 +221,20 @@ export function TownInterior(props: Props) {
     townSound().setWorld({ room: room.tone });
     add({ at: [room.door[0], room.door[1]], size: [1.3, .02, .8], color: "#6b5a3c", y: .001 });
     room.build(roomGroup, add);
+    // A spot's tag floats over the object itself, not over where the detective stands
+    // to use it; standing points sit in the aisle, where residents also wait.
+    const spotAnchors = new Map<string, [number, number, number]>();
+    // One spot can span several pieces (three bookshelves); use the piece nearest the standing point.
+    for (const spot of room.spots) {
+      const meshes = spotMeshes.get(spot.id);
+      if (!meshes?.length) continue;
+      const near = (m: THREE.Mesh) => Math.hypot(m.position.x - spot.stand[0], m.position.z - spot.stand[1]);
+      const piece = meshes.reduce((best, m) => near(m) < near(best) ? m : best);
+      const box = new THREE.Box3().setFromObject(piece);
+      const centre = box.getCenter(new THREE.Vector3());
+      // Tall wall fixtures (notice boards, lockers) would put the tag off the top of the view.
+        spotAnchors.set(spot.id, [centre.x, Math.min(box.max.y + .35, 1.9), centre.z]);
+    }
 
     const player = figure("#2c3d4c");
     player.position.set(room.door[0], 0, room.door[1] - .2); player.rotation.y = Math.PI;
@@ -315,9 +329,9 @@ export function TownInterior(props: Props) {
       camera.updateProjectionMatrix();
       // Labels follow their anchors.
       for (const el of labels.current?.querySelectorAll<HTMLElement>("[data-anchor]") ?? []) {
-        const [ax, ay, az] = el.dataset.anchor!.split(",").map(Number);
+        const [ax, ay, az] = (el.dataset.spot && spotAnchors.get(el.dataset.spot)) || el.dataset.anchor!.split(",").map(Number);
         projected.set(ax, ay, az).project(camera);
-        el.style.transform = `translate(${Math.round((projected.x + 1) * container.clientWidth / 2)}px, ${Math.round((1 - projected.y) * container.clientHeight / 2)}px)`;
+        el.style.transform = `translate(${Math.round((projected.x + 1) * container.clientWidth / 2)}px, ${Math.max(36, Math.round((1 - projected.y) * container.clientHeight / 2))}px)`;
       }
       renderer.render(scene, camera);
     };
@@ -341,7 +355,7 @@ export function TownInterior(props: Props) {
         const state = item.kind === "spot" ? spotState(item) : item.kind;
         const anchor = item.kind === "person" ? `${item.at[0]},2.2,${item.at[1]}` : item.kind === "door" ? `${item.at[0]},.4,${item.at[1]}` : `${item.at[0]},1.7,${item.at[1] - .9}`;
         if (item.kind === "spot" && state === "idle" && near?.id !== item.id) return null;
-        return <div key={item.id} data-anchor={anchor} className={styles.interiorTag} data-state={state} data-near={near?.id === item.id}>
+        return <div key={item.id} data-anchor={anchor} data-spot={item.kind === "spot" ? item.spotId : undefined} className={styles.interiorTag} data-state={state} data-near={near?.id === item.id}>
           {item.kind === "spot" && state === "open" ? <i>◆</i> : item.kind === "spot" && state === "done" ? <i>✓</i> : item.kind === "spot" && state === "commission" ? <i>!</i> : item.kind === "spot" && state === "rest" ? <i>☾</i> : null}
           <span>{item.name}</span>
         </div>;
