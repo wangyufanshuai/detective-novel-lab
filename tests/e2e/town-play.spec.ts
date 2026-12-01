@@ -91,6 +91,20 @@ test.describe("town-play", () => {
     await expect(dialog(page)).toHaveCount(0);
   });
 
+  test("guide passes over greeting and map once the commission is taken", async ({ page }) => {
+    await startNotebook(page);
+    const guide = page.getByLabel("新手引导");
+    await page.locator("canvas").click({ position: { x: 20, y: 300 } });
+    await page.keyboard.down("w"); await page.waitForTimeout(1500); await page.keyboard.up("w");
+    await expect(guide).toContainText("和居民打个招呼", { timeout: 15_000 });
+    await act(page, { kind: "arrive", sceneId: "books" });
+    await act(page, { kind: "case-open" });
+    await reloadTown(page);
+    await expect(guide).toContainText("搜查物证", { timeout: 15_000 });
+    await expect(guide).not.toContainText("和居民打个招呼");
+    await expect(guide).not.toContainText("看一眼全镇");
+  });
+
   test("ten-case progress: daily grouping and deadline copy", async ({ page }) => {
     await startNotebook(page);
     await page.keyboard.press("j");

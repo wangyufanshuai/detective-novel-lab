@@ -74,7 +74,10 @@ export function useTownGuide(input: { view: TownPlayView | null; status: string;
     corrected: c?.conversations.filter(line => line.corrected).length ?? 0, solved: !!c?.solved
   }), [saved?.flags, c]);
 
-  const current = saved && !saved.off ? GUIDE_STEPS.find(step => !saved.done.includes(step.id)) ?? null : null;
+  // Greeting a resident and opening the map only teach controls; a player who has
+  // already taken the commission found their way, so those lessons are passed over.
+  const passed = (step: GuideStep) => facts.hasCase && (step.id === "talk" || step.id === "map");
+  const current = saved && !saved.off ? GUIDE_STEPS.find(step => !saved.done.includes(step.id) && !passed(step)) ?? null : null;
 
   // A finished step shows a brief tick before the next one replaces it.
   useEffect(() => {
