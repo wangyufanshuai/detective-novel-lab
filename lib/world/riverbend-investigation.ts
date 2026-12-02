@@ -143,6 +143,12 @@ function targetUnlocked(pack: CasePack, target: SearchTarget, session: PlayerSes
       && log.evidenceId === rule.evidenceId && log.challenge?.hit === true);
 }
 
+function searchWeatherBlock(pack: CasePack, target: SearchTarget, clock: { day: number; currentTime: string }) {
+  const weather = target.weather ?? authoredEvidence(pack, target.evidenceId)?.weather;
+  const reason = evidenceWeatherBlock(weather, casePackDay(pack), clock, RIVERBEND_PLAY_DAYS);
+  return reason ? { reason, lasting: weather === "washes-away" } : undefined;
+}
+
 /** Older frozen scripts need the newly added prerequisite dialogue, while
  * all other testimony, events and already found clues stay with that save. */
 function legacyUnlockRevision(pack: CasePack, ref: TownInvestigation, session: PlayerSession, npcId: string, evidenceId: string) {
@@ -241,21 +247,34 @@ export function projectTownInvestigation(world: RuntimeWorld, sceneId: string | 
   const name = (id: string) => c.deductionCase.characters.find(p => p.id === id)?.name || "居民";
   const casePeopleView = !solved && people ? projectCasePeople(world, ref, found, people) : undefined;
   const peopleById = new Map((casePeopleView ?? []).map(person => [person.npcId, person]));
-  const searchTargets = ref.script.targets.filter(target => target.sceneId === sceneId && targetUnlocked(pack, target, session)).map(target => {
+  const searchTargets: TownCaseView["searchTargets"] = [];
+  const leads = new Map<string, { sceneId: string; open: number; locked: number }>();
+  for (const target of ref.script.targets) {
+    const collected = found.has(target.evidenceId);
+    const unlocked = targetUnlocked(pack, target, session);
+    const blocked = collected ? undefined : searchWeatherBlock(pack, target, world);
+    if (!collected && !blocked?.lasting) {
+      const lead = leads.get(target.sceneId) ?? { sceneId: target.sceneId, open: 0, locked: 0 };
+      if (unlocked) lead.open++;
+      else lead.locked++;
+      leads.set(target.sceneId, lead);
+    }
+    if (target.sceneId !== sceneId || !unlocked) continue;
     const npcId = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
     const person = npcId ? peopleById.get(npcId) : undefined;
-    return {
-      id: target.id, label: target.label, found: found.has(target.evidenceId),
-      ...(npcId && person ? { needsPresent: { npcId, name: person.name, present: person.present } } : {})
-    };
-  });
+    searchTargets.push({
+      id: target.id, label: target.label, found: collected,
+      ...(person ? { needsPresent: { npcId: person.npcId, name: person.name, present: person.present } } : {}),
+      ...(blocked ? { blocked } : {})
+    });
+  }
   const rejection = session.judgement && !solved ? rejectionLines(c, session) : [];
   return {
     id: c.id, revision: ref.script.revision, ordinal: pack.ordinal, question: pack.question, title: c.deductionCase.title, premise: c.deductionCase.premise, brief: c.deductionCase.publicCaseFile, solved,
     suspects: c.deductionCase.characters.filter(p => p.isSuspect !== false).map(p => ({ id: p.id, name: p.name, role: p.role })),
     clues: c.deductionCase.evidence.filter(e => found.has(e.id)).map(e => ({ id: e.id, title: e.title, sceneId: e.location, description: e.visibleDescription })),
     searchTargets,
-    leads: [...ref.script.targets.filter(t => !found.has(t.evidenceId)).reduce((open, t) => open.set(t.sceneId, (open.get(t.sceneId) || 0) + 1), new Map<string, number>())].map(([leadSceneId, open]) => ({ sceneId: leadSceneId, open })),
+    leads: [...leads.values()],
     conversations: session.interrogationLog.map(l => ({ id: l.id, characterId: l.characterId, name: name(l.characterId), question: l.question, answer: l.answer, ...(l.evidenceId ? { evidenceId: l.evidenceId } : {}), corrected: l.challenge?.hit === true })),
     questionedIds: [...new Set(session.interrogationLog.filter(l => !l.evidenceId).map(l => l.characterId))],
     ...(!solved ? { interviewableIds: Object.keys(ref.script.statements) } : {}),
@@ -306,9 +325,8 @@ export function executeTownInvestigation(input: { world: WorldState; sceneId: st
       throw new InvestigationError(`${who?.name ?? "相关居民"}不在场，暂时不能翻看。`);
     }
     // A clue found before the weather turned stays in the notebook; only an unfound one is blocked.
-    const weather = target.weather ?? authoredEvidence(pack, target.evidenceId)?.weather;
-    const blocked = session.discoveredEvidenceIds.includes(target.evidenceId) ? null : evidenceWeatherBlock(weather, casePackDay(pack), world, RIVERBEND_PLAY_DAYS);
-    if (blocked) throw new InvestigationError(blocked);
+    const blocked = session.discoveredEvidenceIds.includes(target.evidenceId) ? undefined : searchWeatherBlock(pack, target, world);
+    if (blocked) throw new InvestigationError(blocked.reason);
     session.discoveredEvidenceIds = [...new Set([...session.discoveredEvidenceIds, target.evidenceId])];
   } else if (command.kind === "case-question" || command.kind === "case-challenge") {
     const characterId = command.characterId;

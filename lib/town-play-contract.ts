@@ -22,9 +22,15 @@ export type TownCaseView = {
   id: string; revision: string; ordinal: string; question: string; title: string; premise: string; brief: string; solved: boolean;
   suspects: Array<{ id: string; name: string; role: string }>;
   clues: Array<{ id: string; title: string; sceneId: string; description: string }>;
-  searchTargets: Array<{ id: string; label: string; found: boolean; needsPresent?: { npcId: string; name: string; present: boolean } }>;
-  /** Places that still hold unchecked items, with a count only; never which items. */
-  leads: Array<{ sceneId: string; open: number }>;
+  searchTargets: Array<{
+    id: string; label: string; found: boolean;
+    needsPresent?: { npcId: string; name: string; present: boolean };
+    /** Weather only. A lasting block means the uncollected clue has been lost. */
+    blocked?: { reason: string; lasting: boolean };
+  }>;
+  /** Counts only. Open includes temporary weather holds. Locked counts items
+   * gated by a confrontation and is absent in receipts from older versions. */
+  leads: Array<{ sceneId: string; open: number; locked?: number }>;
   conversations: Array<{ id: string; characterId: string; name: string; question: string; answer: string; evidenceId?: string; corrected: boolean }>;
   questionedIds: string[];
   interviewableIds?: string[];

@@ -57,6 +57,12 @@ export type TownArrivalPlan = {
   fromAbsoluteMinute: number;
 };
 
+export class TownArrivalDeadlineError extends Error {
+  constructor() {
+    super("Journey exceeds the available world simulation window");
+  }
+}
+
 function requireThat(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -136,7 +142,8 @@ export function planTownArrival(world: WorldState, map: TownMapPack, binding: To
   }
   requireThat(route, "Destination cannot be reached through the world road graph");
   const steps = Math.ceil(route.minutes / runtime.tickIntervalMinutes);
-  requireThat(steps <= 60 && Number.isSafeInteger(runtime.maxTicks) && runtime.tick + steps <= runtime.maxTicks, "Journey exceeds the available world simulation window");
+  requireThat(steps <= 60 && Number.isSafeInteger(runtime.maxTicks), "Journey exceeds the available world simulation window");
+  if (runtime.tick + steps > runtime.maxTicks) throw new TownArrivalDeadlineError();
   return { actionId: input.actionId, worldId: state.worldId, sessionId: state.sessionId, bindingRevision: binding.revision, expectedSessionRevision: state.revision, expectedWorldRevision: runtime.commandRevision ?? 0, from: state.locationId, to: target.locationId, path: route.path, routeMinutes: route.minutes, chargedMinutes: steps * runtime.tickIntervalMinutes, steps, fromTick: runtime.tick, fromAbsoluteMinute: absoluteMinute(runtime) };
 }
 

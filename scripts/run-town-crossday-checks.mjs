@@ -99,15 +99,28 @@ try {
   check("later-case-opens-on-its-morning-with-its-day");
 
   const search = n => ({ kind: "case-search", targetId: `${first.ids.search}-${n}` });
-  act({ kind: "arrive", sceneId: misty.at });
+  const target = n => view.investigation.searchTargets.find(item => item.id === search(n).targetId);
+  const arrival = command({ kind: "arrive", sceneId: misty.at });
+  view = commandTownPlay(credentials, arrival).view;
   assert.equal(view.time < "09:25", true, "The fog check started after the fog lifted");
+  const fog = target(1).blocked;
+  assert.equal(fog?.lasting, false);
+  assert.match(fog.reason, /等雾散/);
+  assert.equal(view.investigation.leads.find(lead => lead.sceneId === misty.at).open, view.investigation.searchTargets.filter(item => !item.found).length);
   assert.equal(refused(search(1)), "INVESTIGATION_ACTION", "A needs-clear-air clue was found in thick fog");
   while (view.time < "09:30") act({ kind: "wait", minutes: 30 });
+  assert.equal(target(1).blocked, undefined);
+  assert.deepEqual(commandTownPlay(credentials, arrival).view.investigation.searchTargets.find(item => item.id === search(1).targetId).blocked, fog);
   act(search(1));
   assert.equal(view.investigation.clues.length, 1, "The clue was not found once the fog lifted");
   check("fog-delays-a-clue-until-it-lifts");
   act({ kind: "arrive", sceneId: chalk.at });
   while (view.time < "18:00") act({ kind: "wait", minutes: 60 });
+  assert.equal(target(2).blocked?.lasting, true);
+  assert.match(target(2).blocked.reason, /雨水已经/);
+  assert.equal(target(1).blocked, undefined);
+  assert.equal(view.investigation.leads.find(lead => lead.sceneId === chalk.at)?.open ?? 0,
+    view.investigation.searchTargets.filter(item => !item.found && !item.blocked?.lasting).length);
   assert.equal(refused(search(2)), "INVESTIGATION_ACTION", "A washes-away clue survived the rain");
   check("rain-washes-a-mark-away");
 } finally {

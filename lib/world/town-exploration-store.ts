@@ -9,7 +9,7 @@ import { createRiverbendWorld, RIVERBEND_PLAY_TICKS, RIVERBEND_VISITABLE_SCENES,
 import { advancePersistentTownTick, type PersistentTownRuntime } from "@/packages/engine/src/persistent-town";
 import { enableTownResidentWork, prepareResidentWorkDecision, queueResidentWorkDecision, reserveResidentWorkModelAttempt, RESIDENT_WORK_JOBS, type ResidentWorkChoice, type ResidentWorkContext } from "@/packages/engine/src/town/resident-work";
 import { chooseResidentWork, residentDecisionProviderFromEnv, type ResidentDecisionProvider } from "./resident-decision-provider";
-import { executeTownArrival, TOWN_PLAY_TICK_POLICY, observeTownResidents, startTownExploration, townExplorationPlayerView, validateTownExplorationBinding, type TownExplorationBinding, type TownExplorationState } from "@/packages/engine/src/town-exploration";
+import { executeTownArrival, TownArrivalDeadlineError, TOWN_PLAY_TICK_POLICY, observeTownResidents, startTownExploration, townExplorationPlayerView, validateTownExplorationBinding, type TownExplorationBinding, type TownExplorationState } from "@/packages/engine/src/town-exploration";
 import type { WorldEvent, WorldState } from "@/packages/engine/src/world-types";
 import type { TownPlayAction, TownPlayCommand, TownPlayResult, TownPlayView, TownRestView, TownCaseSeriesView } from "@/lib/town-play-contract";
 import { confirmTownCaseAppointments, executeTownInvestigation, projectTownInvestigation, projectTownCommission, projectClosedCases, projectCaseSeries, syncTownCaseDestinations, InvestigationError, type TownInvestigation } from "./riverbend-investigation";
@@ -331,10 +331,22 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
       addedEvents = [];
     } else if (command.kind === "arrive") {
       if (!(RIVERBEND_VISITABLE_SCENES as readonly string[]).includes(command.sceneId) && command.sceneId !== "town-square") throw new TownPlayError("PLACE_CLOSED", "这处地点暂未开放到访。", 400);
-      const result = executeTownArrival(world, liveEvents, map, session.binding, session.state, { actionId: command.actionId, sceneId: command.sceneId, expectedSessionRevision: command.expectedSessionRevision }, policy);
-      nextWorld = result.world;
-      nextState = result.state;
-      addedEvents = result.events;
+      const remaining = world.persistentRuntime.maxTicks - world.persistentRuntime.tick;
+      if (riverbend && remaining <= 0) throw new TownPlayError("DAY_COMPLETE", "这段小镇日程已经结束，手记已保存。", 409);
+      try {
+        const result = executeTownArrival(world, liveEvents, map, session.binding, session.state, { actionId: command.actionId, sceneId: command.sceneId, expectedSessionRevision: command.expectedSessionRevision }, policy);
+        nextWorld = result.world;
+        nextState = result.state;
+        addedEvents = result.events;
+      } catch (error) {
+        if (!riverbend || !(error instanceof TownArrivalDeadlineError)) throw error;
+        // Close the notebook at the deadline without recording an arrival
+        // the player could not finish. The finale travels in the normal receipt.
+        const result = advancePersistentTownTick(world, liveEvents, { ...policy, steps: remaining, status: "paused", cloneInput: false });
+        nextWorld = { ...result.world, persistentRuntime: result.runtime };
+        nextState = observeTownResidents(nextWorld, session.binding, { ...session.state, revision: session.state.revision + 1 }, result.runtime);
+        addedEvents = result.events;
+      }
     } else if (command.kind === "rest") {
       const plan = restPlan(world, session);
       if (!plan.view.open) throw new TownPlayError("REST_CLOSED", plan.view.reason, 409);
@@ -396,7 +408,8 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
           sceneId: passages[0].sceneId, fromWorldRevision: revision, toWorldRevision: revision + 1, passages };
       }
     }
-    const next: Session = { ...session, state: nextState, updatedAt: now, visitedSceneIds: command.kind === "arrive" && command.sceneId !== "town-square" ? [...new Set([...session.visitedSceneIds, command.sceneId])] : [...session.visitedSceneIds] };
+    const reached = command.kind === "arrive" && command.sceneId !== "town-square" && nextState.lastArrival?.actionId === command.actionId;
+    const next: Session = { ...session, state: nextState, updatedAt: now, visitedSceneIds: reached ? [...new Set([...session.visitedSceneIds, command.sceneId])] : [...session.visitedSceneIds] };
     const protectedEventIds = next.investigation && worldRepository.getCase(next.investigation.caseId)?.sourceEventIds;
     if (!worldRepository.saveWorldBundleIfRuntimeRevision({ world: nextWorld, events: addedEvents, expectedRevision: revision, compactRiverbend: riverbend, protectedEventIds })) throw new TownPlayError("STATE_CHANGED", "世界已更新，请刷新手记后继续。", 409);
     const saved = db.prepare("update town_exploration_sessions set data = ?, updated_at = ? where id = ? and world_id = ? and json_extract(data, '$.state.revision') = ?").run(JSON.stringify(next), now, credentials.id, world.id, session.state.revision);

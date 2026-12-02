@@ -55,7 +55,7 @@ try {
   assert.equal(view.investigation.title, "第七分钟");
   assert.equal(view.investigation.clues.length, 0);
   assert.equal(view.investigation.leads.reduce((sum, lead) => sum + lead.open, 0), 8);
-  assert(view.investigation.leads.every(lead => Object.keys(lead).sort().join() === "open,sceneId"), "leads expose only place and count");
+  assert(view.investigation.leads.every(lead => lead.locked === 0 && Object.keys(lead).sort().join() === "locked,open,sceneId"), "leads expose only place and counts");
   assert(!JSON.stringify(view).includes("被谁保管的历史"));
   assert.equal(commandTownPlay(credentials, opened).replayed, true);
   assert.equal(repository.worldRepository.getCase(view.investigation.id), null);
@@ -245,11 +245,13 @@ try {
   act({ kind: "case-open" });
   assert.equal(view.investigation.title, "撕下的那一页");
   assert.equal(view.investigation.clues.length, 0);
-  assert.equal(view.investigation.leads.reduce((sum, lead) => sum + lead.open, 0), 8);
+  const stationLead = () => view.investigation.leads.find(lead => lead.sceneId === "station");
+  assert.deepEqual(stationLead(), { sceneId: "station", open: 3, locked: 1 });
   assert.deepEqual(view.closedCases.map(c => c.title), ["第七分钟", "借来的凿子"]);
   fail({ kind: "case-search", targetId: "rb2-search-1" });
   check("third-case-opens-with-clean-evidence-and-two-archived-cases");
   for (const targetId of ["rb3-search-1", "rb3-search-2", "rb3-search-8"]) act({ kind: "case-search", targetId });
+  assert.deepEqual(stationLead(), { sceneId: "station", open: 0, locked: 1 });
   assert(!view.investigation.searchTargets.some(target => target.id === "rb3-search-3"), "Third-case fold should stay hidden before the keeper challenge");
   // The original remains in the station: its custodian must open the book.
   for (let tries = 0; !view.residents.some(p => p.npcId === "rb-gu-yuanshan" && p.visibility === "observed"); tries++) {
@@ -258,9 +260,12 @@ try {
     act({ kind: "wait", minutes: 30 });
   }
   act({ kind: "case-question", characterId: "rb-gu-yuanshan" });
-  act({ kind: "case-challenge", characterId: "rb-gu-yuanshan", evidenceId: "rb3-clue-02" });
+  const unlockFold = act({ kind: "case-challenge", characterId: "rb-gu-yuanshan", evidenceId: "rb3-clue-02" });
   assert(view.investigation.conversations.at(-1).corrected);
+  assert.deepEqual(stationLead(), { sceneId: "station", open: 1, locked: 0 });
+  assert.equal(commandTownPlay(credentials, unlockFold).view.investigation.leads.find(lead => lead.sceneId === "station").locked, 0);
   act({ kind: "case-search", targetId: "rb3-search-3" });
+  assert.equal(stationLead(), undefined);
   act({ kind: "case-challenge", characterId: "rb-gu-yuanshan", evidenceId: "rb3-clue-03" });
   assert(view.investigation.conversations.at(-1).corrected);
   searchAt("post", "rb3-search-4"); searchAt("cafe", "rb3-search-5");
@@ -349,6 +354,48 @@ try {
   assert(fold(kept)?.found && kept.investigation.clues.some(clue => clue.id === "rb3-clue-03"));
   assert.deepEqual(commandTownPlay(collected.owner, collected.search), { view: collected.view, replayed: true });
   check("third-case-v1-saves-adopt-unlock-preserve-found-fold-and-original-receipts");
+
+  const rainy = startTownPlay();
+  let rainView;
+  try {
+    process.env.NODE_ENV = "test";
+    rainView = seedTownPlayToCase(rainy.credentials, 6).view;
+  } finally {
+    if (originalMode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalMode;
+  }
+  const rainAct = input => {
+    const action = { ...input, actionId: `rain-case-${++n}`, expectedSessionRevision: rainView.revision, expectedWorldRevision: rainView.worldRevision };
+    rainView = commandTownPlay(rainy.credentials, action).view;
+    return action;
+  };
+  while (rainView.time < "18:00") rainAct({ kind: "wait", minutes: 15 });
+  rainAct({ kind: "arrive", sceneId: "station" });
+  const washed = rainView.investigation.searchTargets.find(target => target.id === "rb6-search-7");
+  assert.equal(washed.blocked?.lasting, true);
+  assert.deepEqual(rainView.investigation.leads.find(lead => lead.sceneId === "station"), { sceneId: "station", open: 1, locked: 0 });
+  assert.throws(() => rainAct({ kind: "case-search", targetId: washed.id }), error => error.message === washed.blocked.reason);
+  rainAct({ kind: "case-search", targetId: "rb6-search-3" });
+  assert(!rainView.investigation.leads.some(lead => lead.sceneId === "station"));
+  const bell = RIVERBEND_CASES[5];
+  for (const [index, clue] of bell.evidence.entries()) {
+    if (clue.at === "station") continue;
+    rainAct({ kind: "arrive", sceneId: clue.at });
+    rainAct({ kind: "case-search", targetId: `${bell.ids.search}-${index + 1}` });
+  }
+  const bellClue = n => `${bell.ids.clue}-${String(n).padStart(2, "0")}`;
+  for (const [npcId, revisions] of Object.entries(bell.revisions)) {
+    const duty = rainView.investigation.casePeople.find(person => person.npcId === npcId);
+    rainAct({ kind: "arrive", sceneId: duty.headingSceneId });
+    rainAct({ kind: "case-question", characterId: npcId });
+    for (const clue of Object.keys(revisions)) rainAct({ kind: "case-challenge", characterId: npcId, evidenceId: bellClue(clue) });
+  }
+  rainAct({ kind: "case-submit", theory: { culpritId: bell.culpritId, motive: "", method: "",
+    evidenceIds: rainView.investigation.clues.map(clue => clue.id),
+    proof: { motiveEvidenceIds: bell.answer.motive.map(bellClue), methodEvidenceIds: bell.answer.method.map(bellClue) } } });
+  assert.equal(rainView.investigation.solved, true);
+  assert.equal(rainView.investigation.clues.length, 7);
+  check("sixth-case-closes-even-after-optional-station-clue-washes-away");
 
   execFileSync(process.execPath, ["scripts/check-cases.mjs", "--proof-regression", ...(process.argv.includes("--rhythm") ? ["--rhythm"] : [])], { stdio: "inherit" });
   check("ten-cases-proof-columns-extra-evidence-and-suspect-neutral-public-feedback");

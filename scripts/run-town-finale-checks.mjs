@@ -46,16 +46,15 @@ const arrive = commandTownPlay(started.credentials, { kind: "arrive", sceneId: "
 const opened = commandTownPlay(started.credentials, { kind: "case-open", actionId: "first-open",
   expectedSessionRevision: arrive.revision, expectedWorldRevision: arrive.worldRevision }).view;
 assert(opened.investigation.casePeople?.length > 0);
-withPrivateWorldAccess(started.result.view.worldId, () => {
-  const world = worldRepository.getWorld(started.result.view.worldId);
+const lastFiveMinutes = worldId => withPrivateWorldAccess(worldId, () => {
+  const world = worldRepository.getWorld(worldId);
   world.persistentRuntime.tick = world.persistentRuntime.maxTicks - 1;
   world.persistentRuntime.dailyRoutine.lastTick = world.persistentRuntime.tick;
-  world.persistentRuntime.currentDay = 4;
-  world.persistentRuntime.currentTime = "07:55";
-  world.day = 4;
-  world.currentTime = "07:55";
+  world.persistentRuntime.currentDay = world.day = 4;
+  world.persistentRuntime.currentTime = world.currentTime = "07:55";
   worldRepository.saveWorld(world);
 });
+lastFiveMinutes(started.result.view.worldId);
 const before = readTownPlay(started.credentials);
 assert.deepEqual(before.finale, { visible: false });
 assert.equal(before.series.minutesLeft, 5);
@@ -75,5 +74,31 @@ assert.deepEqual(expired.finale.endsAt, { day: 4, time: "08:00" });
 assert.equal(expired.finale.cases.length, 10);
 assert.deepEqual(expired.finale.daily.map(item => item.total), [3, 4, 3]);
 assert(expired.finale.cases.filter(item => item.status === "unfinished").every(item => !item.person), "unfinished cases never expose a culprit");
+
+// From the bookshop the station is more than one tick away. Commit the final
+// tick and a durable receipt without claiming the player reached the station.
+const crossing = startTownPlay();
+const travel = (start, sceneId, actionId) => ({
+  kind: "arrive", sceneId, actionId, expectedSessionRevision: start.revision, expectedWorldRevision: start.worldRevision
+});
+commandTownPlay(crossing.credentials, travel(crossing.result.view, "books", "walk-to-books"));
+lastFiveMinutes(crossing.result.view.worldId);
+const almost = readTownPlay(crossing.credentials);
+const lastWalk = travel(almost, "station", "walk-past-deadline");
+const finished = commandTownPlay(crossing.credentials, lastWalk);
+assert.equal(finished.view.day, 4);
+assert.equal(finished.view.time, "08:00");
+assert.equal(finished.view.series.minutesLeft, 0);
+assert.equal(finished.view.finale.visible, true);
+assert.equal(finished.view.commission, null);
+assert.equal(finished.view.sceneId, almost.sceneId);
+assert.deepEqual(finished.view.visitedSceneIds, almost.visitedSceneIds);
+assert.deepEqual(finished.view.lastArrival, almost.lastArrival);
 closeDatabase();
-console.log(JSON.stringify({ passed: true, checks: ["spoiler-safe-projection", "daily-recap", "initially-hidden", "last-five-minute-wait", "day-four-expiry", "ten-case-completion", "expiry-replay"], completed: expired.finale.completed, total: expired.finale.total }));
+assert.deepEqual(readTownPlay(crossing.credentials), finished.view);
+assert.deepEqual(commandTownPlay(crossing.credentials, lastWalk), { view: finished.view, replayed: true });
+assert.throws(() => commandTownPlay(crossing.credentials, travel(finished.view, almost.sceneId, "arrive-after-deadline")),
+  error => error.code === "DAY_COMPLETE" && error.status === 409);
+
+closeDatabase();
+console.log(JSON.stringify({ passed: true, checks: ["spoiler-safe-projection", "daily-recap", "initially-hidden", "last-five-minute-wait", "day-four-expiry", "ten-case-completion", "expiry-replay", "overlong-final-walk-closes-notebook-without-false-arrival", "expired-walk-receipt-survives-reopen"], completed: expired.finale.completed, total: expired.finale.total }));
