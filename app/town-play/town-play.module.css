@@ -150,6 +150,9 @@
 .helpRow { display: flex; align-items: center; gap: 20px; margin: 18px 0; font-size: 12px; }.helpRow kbd { min-width: 84px; height: 29px; }
 .touchPad { position: absolute; bottom: 140px; left: 22px; display: none; grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(2, 42px); gap: 3px; }.touchPad button { touch-action: none; user-select: none; -webkit-user-select: none; border: 1px solid var(--tp-line-strong); border-radius: 5px; background: color-mix(in srgb, var(--tp-paper) 81%, transparent); box-shadow: 0 2px 0 color-mix(in srgb, var(--tp-wood) 53%, transparent); font-size: 19px; }.touchPad [data-key='w'] { grid-column: 2; }.touchPad [data-key='a'] { grid-row: 2; grid-column: 1; }.touchPad [data-key='s'] { grid-row: 2; grid-column: 2; }.touchPad [data-key='d'] { grid-row: 2; grid-column: 3; }
 .town[data-view='overview'] .touchPad, .town[data-view='overview'] .walkHint { display: none; }
+/* Instructions for the input the player actually has. */
+.touchOnly { display: none; }
+@media (pointer: coarse) { .keyOnly { display: none; } .touchOnly { display: inline; } }
 @media (pointer: coarse) { .touchPad { display: grid; }.walkHint { display: none; }.interact kbd { display: none; } }
 @media (max-width: 1100px) { .walkHint { bottom: 120px; font-size: 10px; }.placeName { font-size: 13px; bottom: 120px; }.notice { top: 175px; } }
 @media (max-width: 720px) {

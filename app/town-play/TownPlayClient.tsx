@@ -300,7 +300,7 @@ export default function TownPlayClient() {
     <div className={styles.vignette} aria-hidden="true" />
     <header className={styles.arrival}>
       <div className={styles.arrivalSeal}><Icon name="手记" /></div>
-      <div><span className={styles.eyebrow}>RIVERBEND · 河湾手记</span><h1>{world.view?.investigation?.title || "初到河湾"}</h1><p>{world.view?.investigation ? `${world.view.investigation.solved ? "案件已归档" : `已取得 ${world.view.investigation.clues.length} 份物证`} · 按 J 翻开手记。` : knownVisited.length === 6 ? "小镇的六处地点，已经留在手记里。" : knownVisited.length && nextDestination ? `下一站，可以去${nextDestination.label}看看。` : "去咖啡馆门前，认识这座小镇。"}</p>
+      <div><span className={styles.eyebrow}>RIVERBEND · 河湾手记</span><h1>{world.view?.investigation?.title || "初到河湾"}</h1><p>{world.view?.investigation ? <>{world.view.investigation.solved ? "案件已归档" : `已取得 ${world.view.investigation.clues.length} 份物证`} · <span className={styles.keyOnly}>按 J 翻开手记。</span><span className={styles.touchOnly}>点下方“手记”翻开。</span></> : knownVisited.length === 6 ? "小镇的六处地点，已经留在手记里。" : knownVisited.length && nextDestination ? `下一站，可以去${nextDestination.label}看看。` : "去咖啡馆门前，认识这座小镇。"}</p>
         <div className={styles.progress}><span>初访地点</span><span className={styles.progressDots} aria-hidden="true">{Array.from({ length: 6 }, (_, i) => <i key={i} data-filled={i < knownVisited.length} />)}</span><b>{knownVisited.length}/6</b></div>
       </div>
     </header>

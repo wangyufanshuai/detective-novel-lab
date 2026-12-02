@@ -73,6 +73,8 @@ export function TownInterior(props: Props) {
   useEffect(() => { setTouch(window.matchMedia("(pointer: coarse)").matches); }, []);
 
   const c = view.investigation;
+  // Searches the case counts here but has not shown yet: they open once the right person is confronted.
+  const unseen = c && !c.solved ? Math.max(0, (c.leads.find(l => l.sceneId === room.sceneId)?.open ?? 0) - c.searchTargets.filter(t => !t.found).length) : 0;
   const commissionHere = !!view.commission && view.commission.openAt.includes(room.sceneId) && (!c || c.solved);
   const items: Item[] = useMemo(() => {
     const targets = c && !c.solved && !view.finale?.visible ? assignTargets(room, c.searchTargets) : new Map();
@@ -383,6 +385,7 @@ export function TownInterior(props: Props) {
           </button>
         </li>)}
       </ul>
+      {unseen > 0 && <p className={styles.interiorRest} role="note">这里似乎还有 {unseen} 处没想到去查。拿手上的物证问问这里的人，也许会想起该看哪里。</p>}
       {room.spots.some(s => s.rest) && view.rest && <p className={styles.interiorRest}>{view.rest.open ? `订一间房，睡到第 ${view.rest.wakeDay} 天早上 8 点。夜里居民各自回家，醒来时小镇已经开始新的一天。` : view.rest.reason}</p>}
       <div className={styles.interiorActions}>
         {c && <button className={styles.textButton} onClick={props.onOpenBoard}>看板 <kbd>B</kbd></button>}

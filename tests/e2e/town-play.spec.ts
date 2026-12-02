@@ -383,6 +383,11 @@ test.describe("town-play", () => {
     const current = async () => (await page.evaluate(async () => (await fetch("/api/v1/town-play").then(r => r.json())).data.view.investigation)) as Case;
     await act(page, { kind: "arrive", sceneId: "station" });
     for (const target of (await current()).searchTargets.filter(t => !t.found)) await act(page, { kind: "case-search", targetId: target.id });
+    // The case still counts a search here that no spot shows yet: the room says to ask the people in it.
+    await reloadTown(page);
+    await page.keyboard.press("e");
+    await expect(page.getByRole("note").filter({ hasText: "这里似乎还有 1 处没想到去查" })).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press("Escape");
     // Confronting the keeper with the station's evidence opens one more search, and it needs him there.
     const keeper = (await current()).casePeople.find(p => p.name === "顾远山")!;
     await act(page, { kind: "case-question", characterId: keeper.npcId });
