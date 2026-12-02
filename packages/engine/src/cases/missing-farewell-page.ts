@@ -7,7 +7,7 @@ const GU = "rb-gu-yuanshan", ZHOU = "rb-zhou-yan", SHEN = "rb-shen-ying", BAI = 
 const CHENG = "rb-cheng-du", LU = "rb-lu-xingzhou", SONG = "rb-song-tang", LIN = "rb-lin-ali";
 
 export const MISSING_FAREWELL_PAGE: CasePack = {
-  revision: "riverbend-missing-farewell-page.v1",
+  revision: "riverbend-missing-farewell-page.v2",
   key: "missing-farewell-page",
   ordinal: "第三宗",
   title: "撕下的那一页",
@@ -44,7 +44,7 @@ export const MISSING_FAREWELL_PAGE: CasePack = {
   },
   revisions: {
     [ZHOU]: { 7: "我确实在警务所停过。旧住户托我把回信誊成大字，我怕问来问去又问到收信人，才说只是路过。陆行舟替我压纸，从落笔到封信一直在旁边；我没去车站，也没见过被撕下的那页。" },
-    [GU]: { 2: "那条作废时刻表纸确实是我 G04 册里剪下的书签，我把它压在夹背，是为了让扣子合严。我承认自己动过夹子，但没有取走第十七页；那页后来去哪儿，我不想凭这张纸猜。", 3: "那页是我折进去的。验完夹子以后，我又打开过它。我当年答应过那位旅客不公开去向，却没把请求转给档案室，今天才想用藏页补救。旧书是我的，留言册不是；不能拿自己的承诺替大家作决定。" }
+    [GU]: { 2: "那条是我从 G04 册里剪下的书签。我动过展示夹，是为了让扣子合严，但没取走第十七页。你要核对纸条上的半个红框，就到值班柜台，我把旧册拿给你看。", 3: "那页是我折进去的。验完夹子以后，我又打开过它。我当年答应过那位旅客不公开去向，却没把请求转给档案室，今天才想用藏页补救。旧书是我的，留言册不是；不能拿自己的承诺替大家作决定。" }
   },
   evidence: [
     { n: 1, at: "station", title: "展示夹里的纸茬", text: "留言册第十七页沿夹边留下不规则纸茬，铅笔骑缝线断在右下角。程渡的验扣条记着：站台电波钟 05:16，书页与线均完整；05:26 返回，原页不见。前后两条均有他和顾远山的签名。", meaning: "缺页发生在 05:16—05:26，不能解释为原先就少了一页；断线可与寻回的原页核验。", related: [CHENG, GU], search: "检查展示夹的纸茬" },

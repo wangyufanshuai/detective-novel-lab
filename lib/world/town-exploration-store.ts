@@ -251,8 +251,12 @@ export function seedTownPlayToCase(credentials: TownPlayCredentials, ordinal: nu
     act({ kind: "case-submit", theory: theory(wrong) });
     for (const [npcId, byClue] of Object.entries(pack.revisions)) {
       find(npcId);
-      act({ kind: "case-question", characterId: npcId });
-      for (const n of Object.keys(byClue)) act({ kind: "case-challenge", characterId: npcId, evidenceId: `${pack.ids.clue}-${String(n).padStart(2, "0")}` });
+      if (!view.investigation!.questionedIds.includes(npcId)) act({ kind: "case-question", characterId: npcId });
+      for (const n of Object.keys(byClue)) {
+        const evidenceId = `${pack.ids.clue}-${String(n).padStart(2, "0")}`;
+        if (view.investigation!.conversations.some(line => line.characterId === npcId && line.evidenceId === evidenceId && line.corrected)) continue;
+        act({ kind: "case-challenge", characterId: npcId, evidenceId });
+      }
     }
     act({ kind: "case-submit", theory: theory(pack.culpritId) });
     if (!view.investigation?.solved) throw new TownPlayError("TEST_ENTRY_FAILED", `测试存档无法结案${pack.title}。`, 409);

@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { createNoirTestLoader } from "./noir-player-test-loader.mjs";
 const root = process.cwd();
 const run = fs.mkdtempSync(path.join(root, "outputs", "riverbend-case-"));
 process.env.DATABASE_URL = path.join(run, "isolated.db");
 const { load } = createNoirTestLoader(root);
 const { createRiverbendWorld } = load("packages/engine/src/riverbend-world.ts");
-const { createRiverbendCase, validateRiverbendCasePackage, validateRiverbendCaseSeries } = load("packages/engine/src/riverbend-case.ts");
-const { startTownPlay, commandTownPlay, readTownPlay } = load("lib/world/town-exploration-store.ts");
+const { createRiverbendCase, validateRiverbendCasePackage, validateRiverbendCaseSeries, RIVERBEND_CASES } = load("packages/engine/src/riverbend-case.ts");
+const { startTownPlay, commandTownPlay, readTownPlay, seedTownPlayToCase } = load("lib/world/town-exploration-store.ts");
 const repository = load("lib/world/repository.ts");
 const { withPrivateWorldAccess } = load("lib/world/private-world-access.ts");
 const { validateCase, deriveSuspectMatrix } = load("packages/engine/src/validators.ts");
@@ -74,7 +75,7 @@ try {
   act({ kind: "arrive", sceneId: "inn" }); act({ kind: "case-search", targetId: "rb-search-6" });
   act({ kind: "arrive", sceneId: "station" });
   const stationTarget = view.investigation.searchTargets.find(target => target.id === "rb-search-7");
-  assert.deepEqual(stationTarget?.needsPresent, { npcId: "rb-gu-yuanshan", name: "顾远山", present: stationTarget.needsPresent.present });
+  assert.deepEqual(stationTarget?.needsPresent, { npcId: "rb-gu-yuanshan", name: "顾远山", present: true });
   const search = act({ kind: "case-search", targetId: "rb-search-7" });
   assert.equal(view.investigation.clues.length, 8);
   assert.deepEqual(view.investigation.leads, []);
@@ -138,19 +139,26 @@ try {
     const oldWorld = repository.worldRepository.getWorld(lateView.worldId);
     delete oldWorld.persistentRuntime.dailyRoutine.caseDestinations;
     repository.worldRepository.saveWorld(oldWorld);
+    const db = repository.getDb();
+    const row = JSON.parse(db.prepare("select data from town_exploration_sessions where id = ?").pluck().get(late.id));
+    delete row.investigation.script.targets.find(target => target.id === "rb-search-7").needsPresent;
+    db.prepare("update town_exploration_sessions set data = ? where id = ?").run(JSON.stringify(row), late.id);
   });
   lateAct({ kind: "arrive", sceneId: "station" });
   const cabinet = { kind: "case-search", targetId: "rb-search-7" };
+  const cabinetView = () => lateView.investigation.searchTargets.find(target => target.id === cabinet.targetId);
   assert.equal(present(), false, "The station custodian was observed before he could walk there");
   const custodianView = () => lateView.investigation.casePeople.find(person => person.npcId === custodian);
   assert.equal(custodianView().headingSceneId, "station");
   assert.equal(custodianView().arrivesBy, deadline, "The appointment deadline must not drift with the clock");
   assert.equal(custodianView().sceneId, null);
   assert.equal(custodianView().present, false);
-  assert.throws(() => commandTownPlay(late, lateCommand(cabinet)), error => error.code === "INVESTIGATION_ACTION");
+  assert.deepEqual(cabinetView()?.needsPresent, { npcId: custodian, name: custodianView().name, present: custodianView().present });
+  assert.throws(() => commandTownPlay(late, lateCommand(cabinet)), error => error.code === "INVESTIGATION_ACTION" && error.message === "顾远山不在场，暂时不能翻看。");
   lateAct({ kind: "wait", minutes: 15 });
   assert(present(), "The active case did not bring the off-shift custodian back to the station");
   assert.equal(custodianView().present, true);
+  assert.equal(cabinetView().needsPresent.present, custodianView().present);
   assert.equal(custodianView().sceneId, "station");
   assert.equal(custodianView().arrivesBy, lateView.time, "Seeing the custodian confirms attendance");
   const ready = structuredClone(lateView);
@@ -281,6 +289,69 @@ try {
   assert.deepEqual(commandTownPlay(credentials, pageAccepted).view, pageStable);
   fail({ kind: "case-open" });
   check("third-case-specific-proof-innocent-lie-private-projection-and-durable-finale");
+
+  // Create real v1 notebooks using the old pack shape before restoring the
+  // new rules. Both the old search receipt and unopened target are exercised.
+  const newPack = RIVERBEND_CASES[2];
+  const legacyPack = structuredClone(newPack);
+  legacyPack.revision = "riverbend-missing-farewell-page.v1";
+  delete legacyPack.evidence.find(clue => clue.n === 3).requiresChallenge;
+  delete legacyPack.evidence.find(clue => clue.n === 2).contradicts;
+  delete legacyPack.revisions[custodian][2];
+  const oldFoldEvent = legacyPack.history.find(event => event.key === "fold-strip");
+  delete oldFoldEvent.publicVersion;
+  delete oldFoldEvent.contradictedBy;
+  const originalMode = process.env.NODE_ENV;
+  const makeOldNotebook = alreadyFound => {
+    const { credentials: owner } = startTownPlay();
+    let current = seedTownPlayToCase(owner, 3).view;
+    const runAction = input => {
+      const command = { ...input, actionId: `legacy-page-${++n}`, expectedSessionRevision: current.revision, expectedWorldRevision: current.worldRevision };
+      current = commandTownPlay(owner, command).view;
+      return command;
+    };
+    runAction({ kind: "case-search", targetId: "rb3-search-2" });
+    for (let attempts = 0; !current.residents.some(person => person.npcId === custodian && person.visibility === "observed"); attempts++) {
+      assert(attempts < 6);
+      runAction({ kind: "wait", minutes: 15 });
+    }
+    runAction({ kind: "case-question", characterId: custodian });
+    const priorChallenge = runAction({ kind: "case-challenge", characterId: custodian, evidenceId: "rb3-clue-02" });
+    assert.equal(current.investigation.conversations.at(-1).corrected, false);
+    const search = alreadyFound ? runAction({ kind: "case-search", targetId: "rb3-search-3" }) : null;
+    return { owner, runAction, priorChallenge, search, view: current };
+  };
+  let unopened, collected;
+  try {
+    process.env.NODE_ENV = "test";
+    RIVERBEND_CASES[2] = legacyPack;
+    unopened = makeOldNotebook(false);
+    collected = makeOldNotebook(true);
+  } finally {
+    RIVERBEND_CASES[2] = newPack;
+    if (originalMode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalMode;
+  }
+  const fold = current => current.investigation.searchTargets.find(target => target.id === "rb3-search-3");
+  assert.equal(fold(readTownPlay(unopened.owner)), undefined);
+  assert.throws(() => unopened.runAction({ kind: "case-search", targetId: "rb3-search-3" }), /先完成前一步当面核对/);
+  const oldChallenge = commandTownPlay(unopened.owner, unopened.priorChallenge);
+  assert(oldChallenge.replayed);
+  assert.equal(oldChallenge.view.investigation.conversations.at(-1).corrected, false);
+  const unlock = unopened.runAction({ kind: "case-challenge", characterId: custodian, evidenceId: "rb3-clue-02" });
+  const unlocked = readTownPlay(unopened.owner);
+  assert(unlocked.investigation.conversations.at(-1).corrected);
+  assert.equal(fold(unlocked)?.needsPresent.npcId, custodian);
+  assert.deepEqual(commandTownPlay(unopened.owner, unlock), { view: unlocked, replayed: true });
+  unopened.runAction({ kind: "case-search", targetId: "rb3-search-3" });
+  assert(fold(readTownPlay(unopened.owner))?.found);
+  const kept = readTownPlay(collected.owner);
+  assert(fold(kept)?.found && kept.investigation.clues.some(clue => clue.id === "rb3-clue-03"));
+  assert.deepEqual(commandTownPlay(collected.owner, collected.search), { view: collected.view, replayed: true });
+  check("third-case-v1-saves-adopt-unlock-preserve-found-fold-and-original-receipts");
+
+  execFileSync(process.execPath, ["scripts/check-cases.mjs", "--proof-regression", ...(process.argv.includes("--rhythm") ? ["--rhythm"] : [])], { stdio: "inherit" });
+  check("ten-cases-proof-columns-extra-evidence-and-suspect-neutral-public-feedback");
 
   const files = ["packages/engine/src/riverbend-case.ts", "packages/engine/src/case-pack.ts", "packages/engine/src/cases/seventh-minute.ts", "packages/engine/src/cases/borrowed-chisel.ts", "packages/engine/src/cases/missing-farewell-page.ts", "packages/engine/src/riverbend-world.ts", "packages/engine/src/town/daily-routine.ts", "packages/engine/src/persistent-town.ts", "packages/engine/src/types.ts", "packages/engine/src/validators.ts", "packages/engine/src/world-analysis.ts", "lib/world/riverbend-investigation.ts", "lib/world/town-exploration-store.ts", "lib/town-play-contract.ts", "scripts/run-riverbend-case-checks.mjs"];
   const report = { schema: "riverbend-case-checks.v1", status: "passed", createdAt: new Date().toISOString(), scope: "original authored case and owned SQLite commands; browser and literary review not performed by this script", checks, finishedTime: view.time, sources: Object.fromEntries(files.map(file => [file, crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")])) };

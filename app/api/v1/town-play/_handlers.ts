@@ -43,12 +43,13 @@ export function createTownPlayHandlers(profile: TownPlayProfile, cookieName: str
           response.cookies.set(cookieName, `${started.credentials.id}.${started.credentials.secret}`, { httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "strict", path: cookiePath, maxAge: 60 * 60 * 24 * 365 });
           return response;
         }
-        if (!credentials) throw new TownPlayError("SESSION_REQUIRED", "请先开始这一段河湾手记。", 401);
         if (body.kind === "seed-case") {
-          if (!isRiverbendSeedEntryEnabled()) throw new TownPlayError("TEST_ENTRY_DISABLED", "第 N 宗测试存档只在开发和测试环境开放。", 404);
+          if (profile !== "riverbend" || !isRiverbendSeedEntryEnabled()) throw new TownPlayError("TEST_ENTRY_DISABLED", "第 N 宗测试存档只在开发和测试环境开放。", 404);
+          if (!credentials) throw new TownPlayError("SESSION_REQUIRED", "请先开始这一段河湾手记。", 401);
           if (!Number.isInteger(body.caseOrdinal)) throw new TownPlayError("BAD_TEST_CASE", "请提供整数 caseOrdinal。", 400);
           return json({ ok: true, data: seedTownPlayToCase(credentials, body.caseOrdinal as number) });
         }
+        if (!credentials) throw new TownPlayError("SESSION_REQUIRED", "请先开始这一段河湾手记。", 401);
         readTownPlay(credentials, profile);
         const command = body as unknown as TownPlayCommand;
         return json({ ok: true, data: command.kind === "work-step" ? await commandTownWorkStep(credentials, command) : commandTownPlay(credentials, command) });

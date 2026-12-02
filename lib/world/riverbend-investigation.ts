@@ -5,6 +5,8 @@ import { buildCasePackage, casePackDay, casePackReady, type CasePack } from "@/p
 import { RIVERBEND_CASES, riverbendCasePack, type RiverbendCaseScript } from "@/packages/engine/src/riverbend-case";
 import { detectContradictionHit, makeRuleBoundInterrogation, submitWorldTheory, updateTestimonyWithContradiction } from "@/packages/engine/src/world-case";
 import { isPlayerTheoryInput } from "@/packages/engine/src/judgement";
+import { buildDeductionCaseTruthLedger } from "@/packages/engine/src/proof-ledger";
+import { evaluateTheoryProof } from "@/packages/engine/src/theory-proof";
 import { certifyPlayableCase } from "@/packages/engine/src/route-certificate";
 import { townAppointmentTravelBudget, townCaseDutyActive } from "@/packages/engine/src/town/daily-routine";
 import { townAbsoluteMinute } from "@/packages/engine/src/town/resident-work";
@@ -28,8 +30,10 @@ function ownedRecords(worldId: string, ref: TownInvestigation) {
 }
 const isSolved = (worldId: string, ref?: TownInvestigation) => !!ref && ownedRecords(worldId, ref).session.judgement?.accepted === true;
 
+const clueId = (pack: CasePack, n: number) => `${pack.ids.clue}-${String(n).padStart(2, "0")}`;
+type SearchTarget = TownInvestigation["script"]["targets"][number];
 function authoredEvidence(pack: CasePack, evidenceId: string) {
-  return pack.evidence.find(e => `${pack.ids.clue}-${String(e.n).padStart(2, "0")}` === evidenceId);
+  return pack.evidence.find(e => clueId(pack, e.n) === evidenceId);
 }
 
 type RuntimeWorld = WorldState & { persistentRuntime: PersistentTownRuntime };
@@ -126,36 +130,63 @@ function projectCasePeople(world: RuntimeWorld, ref: TownInvestigation, found: R
   });
 }
 
-function targetUnlocked(ref: TownInvestigation, target: TownInvestigation["script"]["targets"][number], session: PlayerSession) {
-  if (!target.requiresChallenge) return true;
-  return session.interrogationLog.some(log => log.characterId === target.requiresChallenge!.npcId
-    && log.evidenceId === target.requiresChallenge!.evidenceId && log.challenge?.hit === true);
+function challengeRequirement(pack: CasePack, target: SearchTarget) {
+  if (target.requiresChallenge) return target.requiresChallenge;
+  const rule = authoredEvidence(pack, target.evidenceId)?.requiresChallenge;
+  return rule && { npcId: rule.npcId, evidenceId: clueId(pack, rule.evidenceId) };
 }
 
-function rejectionLines(world: RuntimeWorld, ref: TownInvestigation, session: PlayerSession, judgement: NonNullable<PlayerSession["judgement"]>) {
+function targetUnlocked(pack: CasePack, target: SearchTarget, session: PlayerSession) {
+  const rule = challengeRequirement(pack, target);
+  return !rule || session.discoveredEvidenceIds.includes(target.evidenceId)
+    || session.interrogationLog.some(log => log.characterId === rule.npcId
+      && log.evidenceId === rule.evidenceId && log.challenge?.hit === true);
+}
+
+/** Older frozen scripts need the newly added prerequisite dialogue, while
+ * all other testimony, events and already found clues stay with that save. */
+function legacyUnlockRevision(pack: CasePack, ref: TownInvestigation, session: PlayerSession, npcId: string, evidenceId: string) {
+  const target = ref.script.targets.find(target => {
+    if (target.requiresChallenge) return false;
+    const rule = authoredEvidence(pack, target.evidenceId)?.requiresChallenge;
+    return rule?.npcId === npcId && clueId(pack, rule.evidenceId) === evidenceId
+      && (!session.discoveredEvidenceIds.includes(target.evidenceId) ||
+        session.interrogationLog.some(log => log.characterId === npcId && log.evidenceId === evidenceId && log.challenge?.hit === true));
+  });
+  const rule = target && authoredEvidence(pack, target.evidenceId)?.requiresChallenge;
+  return rule ? pack.revisions[npcId]?.[rule.evidenceId] : undefined;
+}
+
+function missingWitnesses(c: CaseFromLog, session: PlayerSession, events: WorldEvent[]) {
+  const certificate = certifyPlayableCase(c, events);
+  const missing = certificate.requiredWitnessIds.filter(id =>
+    !session.interrogationLog.some(log => log.characterId === id && !log.evidenceId)
+    || !session.interrogationLog.some(log => log.characterId === id && log.challenge?.hit === true));
+  return { certified: certificate.routeCertified, missing };
+}
+
+function rejectionLines(c: CaseFromLog, session: PlayerSession) {
+  const theory = session.submittedTheory;
+  if (!theory?.proof) return [];
+  const deduction = c.deductionCase;
+  // Score coverage with the same reference for every accusation. The actual
+  // verdict still judges the player's own culpritId.
+  const proof = evaluateTheoryProof(deduction, buildDeductionCaseTruthLedger(deduction),
+    { ...theory, culpritId: deduction.truth.culpritId }, session.discoveredEvidenceIds);
   const lines: string[] = [];
-  const coverage = judgement.proofCoverage;
-  const gaps = coverage?.gaps ?? [];
-  if (gaps.some(gap => gap.target === "motive") || judgement.missing.some(item => /motive/i.test(item))) {
-    lines.push("动机还缺一份能说明原因的物证。");
-  }
-  if (gaps.some(gap => gap.target === "method") || judgement.missing.some(item => /method|means|timeline|opportunity/i.test(item))) {
-    lines.push("手法还缺物证，现有的几件连不成整个过程。");
-  }
-  if (gaps.some(gap => ["method", "exclusion"].includes(gap.target)) || judgement.missing.some(item => /exclude|suspect|timeline|opportunity|evidence/i.test(item))) {
+  if (!proof.motiveHit) lines.push("动机还缺一份能说明原因的物证。");
+  if (!proof.methodHit) lines.push("手法还缺物证，现有的几件连不成整个过程。");
+  const gaps = session.judgement?.proofCoverage?.gaps ?? [];
+  if (gaps.some(gap => gap.missingEvidenceIds.length > 0) ||
+      deduction.truth.decisiveEvidenceIds.some(id => !theory.evidenceIds.includes(id))) {
     lines.push("时间核对或排除其他人的依据还没列入提交材料。");
   }
-  const events = repo.getEventsById(world.id, repo.getCase(ref.caseId)?.sourceEventIds ?? []);
-  const certificate = certifyPlayableCase(repo.getCase(ref.caseId)!, events);
-  for (const npcId of certificate.requiredWitnessIds) {
-    const heard = session.interrogationLog.some(log => log.characterId === npcId && !log.evidenceId);
-    const challenged = session.interrogationLog.some(log => log.characterId === npcId && log.challenge?.hit === true);
-    if (!heard || !challenged) {
-      const person = world.npcs.find(npc => npc.id === npcId);
-      lines.push(`${person?.name ?? "这位证人"}的说法还没有用物证当面核对。`);
-    }
+  const { missing } = missingWitnesses(c, session, repo.getEventsById(c.worldId, c.sourceEventIds));
+  for (const npcId of missing) {
+    const person = deduction.characters.find(character => character.id === npcId);
+    if (person) lines.push(`${person.name}的说法还没有用物证当面核对。`);
   }
-  return Array.from(new Set(lines)).slice(0, 8);
+  return lines;
 }
 
 /** The next authored case in line: none while one is still open. It may not be
@@ -210,7 +241,7 @@ export function projectTownInvestigation(world: RuntimeWorld, sceneId: string | 
   const name = (id: string) => c.deductionCase.characters.find(p => p.id === id)?.name || "居民";
   const casePeopleView = !solved && people ? projectCasePeople(world, ref, found, people) : undefined;
   const peopleById = new Map((casePeopleView ?? []).map(person => [person.npcId, person]));
-  const searchTargets = ref.script.targets.filter(target => target.sceneId === sceneId && targetUnlocked(ref, target, session)).map(target => {
+  const searchTargets = ref.script.targets.filter(target => target.sceneId === sceneId && targetUnlocked(pack, target, session)).map(target => {
     const npcId = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
     const person = npcId ? peopleById.get(npcId) : undefined;
     return {
@@ -218,7 +249,7 @@ export function projectTownInvestigation(world: RuntimeWorld, sceneId: string | 
       ...(npcId && person ? { needsPresent: { npcId, name: person.name, present: person.present } } : {})
     };
   });
-  const rejection = session.judgement && !solved ? rejectionLines(world, ref, session, session.judgement) : [];
+  const rejection = session.judgement && !solved ? rejectionLines(c, session) : [];
   return {
     id: c.id, revision: ref.script.revision, ordinal: pack.ordinal, question: pack.question, title: c.deductionCase.title, premise: c.deductionCase.premise, brief: c.deductionCase.publicCaseFile, solved,
     suspects: c.deductionCase.characters.filter(p => p.isSuspect !== false).map(p => ({ id: p.id, name: p.name, role: p.role })),
@@ -229,7 +260,8 @@ export function projectTownInvestigation(world: RuntimeWorld, sceneId: string | 
     questionedIds: [...new Set(session.interrogationLog.filter(l => !l.evidenceId).map(l => l.characterId))],
     ...(!solved ? { interviewableIds: Object.keys(ref.script.statements) } : {}),
     ...(!solved && casePeopleView ? { casePeople: casePeopleView } : {}),
-    ...(session.judgement ? { message: solved ? "证词、时间与物证已相互印证，案件归档。" : "这份结论还不能归档。请核对动机、手法、时间与排除依据，并当面核对有冲突的证词。", ...(!solved ? { rejection: { lines: rejection.length ? rejection : ["请核对动机、手法、时间与排除依据。"] } } : {}) } : {}),
+    ...(session.judgement ? { message: solved ? "证词、时间与物证已相互印证，案件归档。" : "这份结论还不能归档。请核对动机、手法、时间与排除依据，并当面核对有冲突的证词。" } : {}),
+    ...(rejection.length ? { rejection: { lines: rejection } } : {}),
     ...(session.submittedTheory ? { lastTheory: structuredClone(session.submittedTheory) } : {}),
     ...(solved ? { resolution: { person: name(c.deductionCase.truth.culpritId), headline: pack.verdict.replace("{person}", name(c.deductionCase.truth.culpritId)), motive: c.deductionCase.truth.motive, method: c.deductionCase.truth.method, timeline: c.deductionCase.truth.trueTimeline.map(t => ({ time: t.time, event: t.event })).sort((a, b) => a.time.localeCompare(b.time)), ending: [...ref.script.ending] } } : {})
   };
@@ -267,7 +299,7 @@ export function executeTownInvestigation(input: { world: WorldState; sceneId: st
     const target = input.ref.script.targets.find(t => t.id === command.targetId);
     if (!target || target.sceneId !== sceneId) throw new InvestigationError("需要亲自到达这处地点，才能核对物品。");
     // Saves from before case two carry no `needsPresent`; the authored pack still knows.
-    if (!targetUnlocked(input.ref, target, session)) throw new InvestigationError("先完成前一步当面核对，再来翻看这项物品。");
+    if (!targetUnlocked(pack, target, session)) throw new InvestigationError("先完成前一步当面核对，再来翻看这项物品。");
     const needsPresent = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
     if (needsPresent && !input.observedNpcIds.includes(needsPresent)) {
       const who = world.npcs.find(n => n.id === needsPresent);
@@ -285,27 +317,35 @@ export function executeTownInvestigation(input: { world: WorldState; sceneId: st
     if (evidenceId && !session.discoveredEvidenceIds.includes(evidenceId)) throw new InvestigationError("只能出示已经亲自找到并记入手记的物证。", 400);
     if (evidenceId && !session.interrogationLog.some(l => l.characterId === characterId && !l.evidenceId)) throw new InvestigationError("先听这位居民讲完，再拿物证核对他的说法。");
     const hit = detectContradictionHit(c.testimonies, characterId, evidenceId);
+    const legacyRevision = evidenceId ? legacyUnlockRevision(pack, input.ref, session, characterId, evidenceId) : undefined;
     const revision = evidenceId ? input.ref.script.revisions[characterId]?.[evidenceId] : undefined;
     const current = c.testimonies.find(t => t.characterId === characterId)?.currentStatement || input.ref.script.statements[characterId];
     const question = evidenceId ? `请用「${c.deductionCase.evidence.find(e => e.id === evidenceId)!.title}」核对刚才的说法。` : "请说说今天早晨你亲自知道的事。";
-    const answer = evidenceId ? hit.hit && revision ? revision : "这份物证不能直接改正我刚才说的那件事。你可以把两者记下来，再核对时间、地点和亲眼见到的人。" : current;
+    const correction = (hit.hit ? revision : undefined) ?? legacyRevision;
+    const answer = evidenceId ? correction ?? "这份物证不能直接改正我刚才说的那件事。你可以把两者记下来，再核对时间、地点和亲眼见到的人。" : current;
     const entry = makeRuleBoundInterrogation(world, input.events.filter(e => c.sourceEventIds.includes(e.id)), c.deductionCase, session.id, characterId, question, session.discoveredEvidenceIds, evidenceId, answer);
-    if (evidenceId) entry.challenge = { hit: hit.hit && !!revision, characterId, evidenceId, exposedContradictions: hit.hit && revision ? [evidenceId] : [], guidance: answer };
+    if (evidenceId) entry.challenge = { hit: !!correction, characterId, evidenceId, exposedContradictions: correction ? [evidenceId] : [], guidance: answer };
     session.interrogationLog = [...session.interrogationLog.filter(l => l.id !== entry.id), entry];
-    if (hit.hit && revision) {
-      const updated = updateTestimonyWithContradiction(c.testimonies, characterId, evidenceId);
-      nextCase = { ...c, testimonies: updated.testimonies.map(t => t.characterId === characterId ? { ...t, currentStatement: revision } : t) };
+    if (correction) {
+      const testimonies = hit.hit ? updateTestimonyWithContradiction(c.testimonies, characterId, evidenceId).testimonies : c.testimonies;
+      const laterCorrection = input.ref.script.targets.some(target => {
+        const rule = challengeRequirement(pack, target);
+        return rule?.npcId === characterId && rule.evidenceId === evidenceId && session.interrogationLog
+          .some(log => log.characterId === characterId && log.evidenceId === target.evidenceId && log.challenge?.hit === true);
+      });
+      nextCase = { ...c, testimonies: testimonies.map(t => t.characterId === characterId
+        ? { ...t, currentStatement: laterCorrection ? current : correction } : t) };
     }
   } else if (command.kind === "case-submit") {
     if (!isPlayerTheoryInput(command.theory) || !command.theory.proof || !c.deductionCase.characters.some(p => p.id === command.theory.culpritId && p.isSuspect !== false)) throw new InvestigationError("请选择调查对象，并分别勾选支撑动机和手法的物证。", 400);
-    if (command.theory.evidenceIds.some(id => !session.discoveredEvidenceIds.includes(id))) throw new InvestigationError("结论只能引用手记里已经取得的物证。", 400);
+    const cited = [...command.theory.evidenceIds, ...command.theory.proof.motiveEvidenceIds, ...command.theory.proof.methodEvidenceIds];
+    if (cited.some(id => !session.discoveredEvidenceIds.includes(id))) throw new InvestigationError("结论只能引用手记里已经取得的物证。", 400);
     const judgement = submitWorldTheory(c.deductionCase, command.theory, session.discoveredEvidenceIds);
     // The general legacy judge checks evidence coverage; this authored route
     // additionally requires hearing and challenging every required witness.
-    const certificate = certifyPlayableCase(c, input.events.filter(e => c.sourceEventIds.includes(e.id)));
-    const heardAndChallenged = certificate.requiredWitnessIds.every(id => session.interrogationLog.some(l => l.characterId === id && !l.evidenceId) && session.interrogationLog.some(l => l.characterId === id && l.challenge?.hit));
+    const { certified, missing } = missingWitnesses(c, session, input.events.filter(e => c.sourceEventIds.includes(e.id)));
     session.submittedTheory = structuredClone(command.theory);
-    session.judgement = { ...judgement, accepted: judgement.accepted && heardAndChallenged && certificate.routeCertified };
+    session.judgement = { ...judgement, accepted: judgement.accepted && !missing.length && certified };
   } else throw new InvestigationError("未识别的调查动作。", 400);
   session.updatedAt = now;
   if (nextCase !== c) repo.saveCase(nextCase);
