@@ -528,6 +528,8 @@
 .interiorTag i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font: 700 10px var(--tp-sans); font-style: normal; color: var(--tp-paper); background: var(--tp-brass); }
 .interiorTag[data-state='done'] i { background: var(--tp-forest-light); }
 .interiorTag[data-state='commission'] i { background: var(--tp-rust); }
+.interiorTag[data-state='waiting'] { color: var(--tp-ink-muted); }
+.interiorTag[data-state='waiting'] i { background: var(--tp-ink-muted); }
 .interiorTag[data-state='door'] { color: var(--tp-paper); background: var(--tp-wood-dark); border-color: var(--tp-wood-dark); }
 .interiorTag[data-near='true'] { border-color: var(--tp-brass); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tp-focus) 70%, transparent), 0 3px 8px color-mix(in srgb, var(--tp-teal-deep) 30%, transparent); }
 .interiorCard { position: absolute; left: 24px; top: 26px; width: 280px; display: grid; gap: 8px; padding: 18px 18px 14px; color: var(--tp-ink); background: var(--tp-paper); border: 2px solid var(--tp-wood); border-radius: 5px; box-shadow: 0 3px 0 var(--tp-ink), 0 10px 26px color-mix(in srgb, var(--tp-teal-deep) 30%, transparent); }
@@ -617,3 +619,6 @@
   .interiorSlip, .town:not([data-guide='none']) .interiorSlip { left: calc(50% + 124px); bottom: 14px; width: min(400px, calc(100vw - 290px)); padding: 12px 16px 10px; }
   .interiorSlip p { line-height: 1.65; }
 }
+.interiorCard li button[data-state='waiting'] > span { color: var(--tp-ink-muted); font-weight: 600; }
+/* A refused verdict: what is still missing, one line each. */
+.rejectionLines { margin: 6px 0 0; padding-left: 1.2em; display: grid; gap: 2px; }

@@ -370,6 +370,52 @@ test.describe("town-play", () => {
     await expect(page.getByRole("button", { name: "手记已合上 · 查看总结" })).toBeVisible();
   });
 
+  test("case three: a search waits for its keeper, and a thin verdict is told what is missing", async ({ page, isMobile }) => {
+    test.skip(isMobile, "one viewport covers the room list and the verdict form");
+    test.setTimeout(360_000);
+    await openTown(page);
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    const seeded = await page.evaluate(async () => (await fetch("/api/v1/town-play", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "seed-case", caseOrdinal: 3 }) })).json());
+    expect(seeded.ok).toBe(true);
+    type Case = { clues: Array<{ id: string; title: string }>; suspects: Array<{ id: string }>; searchTargets: Array<{ id: string; found: boolean; needsPresent?: { name: string; present: boolean } }>; casePeople: Array<{ npcId: string; name: string }> };
+    const current = async () => (await page.evaluate(async () => (await fetch("/api/v1/town-play").then(r => r.json())).data.view.investigation)) as Case;
+    await act(page, { kind: "arrive", sceneId: "station" });
+    for (const target of (await current()).searchTargets.filter(t => !t.found)) await act(page, { kind: "case-search", targetId: target.id });
+    // Confronting the keeper with the station's evidence opens one more search, and it needs him there.
+    const keeper = (await current()).casePeople.find(p => p.name === "顾远山")!;
+    await act(page, { kind: "case-question", characterId: keeper.npcId });
+    for (const clue of (await current()).clues) {
+      await act(page, { kind: "case-challenge", characterId: keeper.npcId, evidenceId: clue.id }).catch(() => null);
+      if ((await current()).searchTargets.some(t => !t.found)) break;
+    }
+    let gated = (await current()).searchTargets.find(t => !t.found);
+    expect(gated?.needsPresent?.name).toBe("顾远山");
+    for (let hour = 0; hour < 12 && gated?.needsPresent?.present; hour++) {
+      await act(page, { kind: "wait", minutes: 60 });
+      gated = (await current()).searchTargets.find(t => !t.found);
+    }
+    expect(gated?.needsPresent?.present).toBe(false);
+    const c = await current();
+    await act(page, { kind: "case-submit", theory: { culpritId: c.suspects[0].id, motive: "", method: "", proof: { motiveEvidenceIds: [c.clues[0].id], methodEvidenceIds: [c.clues[1].id] }, evidenceIds: [c.clues[0].id, c.clues[1].id] } });
+
+    await reloadTown(page);
+    await page.keyboard.press("e");
+    const spots = page.getByLabel("房间里可以查看的地方");
+    const waiting = spots.getByRole("button").filter({ hasText: "需顾远山在场" });
+    await expect(waiting).toBeVisible({ timeout: 15_000 });
+    await waiting.click();
+    await expect(page.locator("[class*=interiorSlip]")).toContainText("顾远山不在场，暂时不能翻看");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("k");
+    await dialog(page).getByRole("button", { name: "整理推断" }).click();
+    const refusal = dialog(page).getByRole("status").filter({ hasText: "这份结论还不能归档" });
+    await expect(refusal.getByRole("listitem")).toHaveCount(4);
+    await expect(refusal).toContainText("动机还缺一份能说明原因的物证");
+    await expect(refusal).not.toContainText(c.clues[0].title);
+  });
+
   test("case path: open, search, question, board, wrong theory, solve", async ({ page }, testInfo) => {
     // Two full reloads of the 3D town plus the archive read: ~3 minutes on a busy dev machine.
     test.setTimeout(360_000);
