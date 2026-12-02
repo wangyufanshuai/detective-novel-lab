@@ -22,7 +22,7 @@ export type TownCaseView = {
   id: string; revision: string; ordinal: string; question: string; title: string; premise: string; brief: string; solved: boolean;
   suspects: Array<{ id: string; name: string; role: string }>;
   clues: Array<{ id: string; title: string; sceneId: string; description: string }>;
-  searchTargets: Array<{ id: string; label: string; found: boolean }>;
+  searchTargets: Array<{ id: string; label: string; found: boolean; needsPresent?: { npcId: string; name: string; present: boolean } }>;
   /** Places that still hold unchecked items, with a count only; never which items. */
   leads: Array<{ sceneId: string; open: number }>;
   conversations: Array<{ id: string; characterId: string; name: string; question: string; answer: string; evidenceId?: string; corrected: boolean }>;
@@ -30,6 +30,7 @@ export type TownCaseView = {
   interviewableIds?: string[];
   casePeople?: TownCasePersonView[];
   message?: string;
+  rejection?: { lines: string[] };
   lastTheory?: PlayerTheory;
   resolution?: { person: string; headline: string; motive: string; method: string; timeline: Array<{ time: string; event: string }>; ending: string[] };
 };

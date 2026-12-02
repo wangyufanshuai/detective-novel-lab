@@ -126,6 +126,38 @@ function projectCasePeople(world: RuntimeWorld, ref: TownInvestigation, found: R
   });
 }
 
+function targetUnlocked(ref: TownInvestigation, target: TownInvestigation["script"]["targets"][number], session: PlayerSession) {
+  if (!target.requiresChallenge) return true;
+  return session.interrogationLog.some(log => log.characterId === target.requiresChallenge!.npcId
+    && log.evidenceId === target.requiresChallenge!.evidenceId && log.challenge?.hit === true);
+}
+
+function rejectionLines(world: RuntimeWorld, ref: TownInvestigation, session: PlayerSession, judgement: NonNullable<PlayerSession["judgement"]>) {
+  const lines: string[] = [];
+  const coverage = judgement.proofCoverage;
+  const gaps = coverage?.gaps ?? [];
+  if (gaps.some(gap => gap.target === "motive") || judgement.missing.some(item => /motive/i.test(item))) {
+    lines.push("动机还缺一份能说明原因的物证。");
+  }
+  if (gaps.some(gap => gap.target === "method") || judgement.missing.some(item => /method|means|timeline|opportunity/i.test(item))) {
+    lines.push("手法还缺物证，现有的几件连不成整个过程。");
+  }
+  if (gaps.some(gap => ["method", "exclusion"].includes(gap.target)) || judgement.missing.some(item => /exclude|suspect|timeline|opportunity|evidence/i.test(item))) {
+    lines.push("时间核对或排除其他人的依据还没列入提交材料。");
+  }
+  const events = repo.getEventsById(world.id, repo.getCase(ref.caseId)?.sourceEventIds ?? []);
+  const certificate = certifyPlayableCase(repo.getCase(ref.caseId)!, events);
+  for (const npcId of certificate.requiredWitnessIds) {
+    const heard = session.interrogationLog.some(log => log.characterId === npcId && !log.evidenceId);
+    const challenged = session.interrogationLog.some(log => log.characterId === npcId && log.challenge?.hit === true);
+    if (!heard || !challenged) {
+      const person = world.npcs.find(npc => npc.id === npcId);
+      lines.push(`${person?.name ?? "这位证人"}的说法还没有用物证当面核对。`);
+    }
+  }
+  return Array.from(new Set(lines)).slice(0, 8);
+}
+
 /** The next authored case in line: none while one is still open. It may not be
  * ready yet when its history belongs to a later morning (`casePackReady`). */
 function nextPack(worldId: string, ref: TownInvestigation | undefined, closed: TownInvestigation[]) {
@@ -176,17 +208,28 @@ export function projectTownInvestigation(world: RuntimeWorld, sceneId: string | 
   const pack = packOf(ref);
   const found = new Set(session.discoveredEvidenceIds), solved = session.judgement?.accepted === true;
   const name = (id: string) => c.deductionCase.characters.find(p => p.id === id)?.name || "居民";
+  const casePeopleView = !solved && people ? projectCasePeople(world, ref, found, people) : undefined;
+  const peopleById = new Map((casePeopleView ?? []).map(person => [person.npcId, person]));
+  const searchTargets = ref.script.targets.filter(target => target.sceneId === sceneId && targetUnlocked(ref, target, session)).map(target => {
+    const npcId = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
+    const person = npcId ? peopleById.get(npcId) : undefined;
+    return {
+      id: target.id, label: target.label, found: found.has(target.evidenceId),
+      ...(npcId && person ? { needsPresent: { npcId, name: person.name, present: person.present } } : {})
+    };
+  });
+  const rejection = session.judgement && !solved ? rejectionLines(world, ref, session, session.judgement) : [];
   return {
     id: c.id, revision: ref.script.revision, ordinal: pack.ordinal, question: pack.question, title: c.deductionCase.title, premise: c.deductionCase.premise, brief: c.deductionCase.publicCaseFile, solved,
     suspects: c.deductionCase.characters.filter(p => p.isSuspect !== false).map(p => ({ id: p.id, name: p.name, role: p.role })),
     clues: c.deductionCase.evidence.filter(e => found.has(e.id)).map(e => ({ id: e.id, title: e.title, sceneId: e.location, description: e.visibleDescription })),
-    searchTargets: ref.script.targets.filter(t => t.sceneId === sceneId).map(t => ({ id: t.id, label: t.label, found: found.has(t.evidenceId) })),
+    searchTargets,
     leads: [...ref.script.targets.filter(t => !found.has(t.evidenceId)).reduce((open, t) => open.set(t.sceneId, (open.get(t.sceneId) || 0) + 1), new Map<string, number>())].map(([leadSceneId, open]) => ({ sceneId: leadSceneId, open })),
     conversations: session.interrogationLog.map(l => ({ id: l.id, characterId: l.characterId, name: name(l.characterId), question: l.question, answer: l.answer, ...(l.evidenceId ? { evidenceId: l.evidenceId } : {}), corrected: l.challenge?.hit === true })),
     questionedIds: [...new Set(session.interrogationLog.filter(l => !l.evidenceId).map(l => l.characterId))],
     ...(!solved ? { interviewableIds: Object.keys(ref.script.statements) } : {}),
-    ...(!solved && people ? { casePeople: projectCasePeople(world, ref, found, people) } : {}),
-    ...(session.judgement ? { message: solved ? "证词、时间与物证已相互印证，案件归档。" : "这份结论还不能归档。请核对动机、手法、时间与排除依据，并当面核对有冲突的证词。" } : {}),
+    ...(!solved && casePeopleView ? { casePeople: casePeopleView } : {}),
+    ...(session.judgement ? { message: solved ? "证词、时间与物证已相互印证，案件归档。" : "这份结论还不能归档。请核对动机、手法、时间与排除依据，并当面核对有冲突的证词。", ...(!solved ? { rejection: { lines: rejection.length ? rejection : ["请核对动机、手法、时间与排除依据。"] } } : {}) } : {}),
     ...(session.submittedTheory ? { lastTheory: structuredClone(session.submittedTheory) } : {}),
     ...(solved ? { resolution: { person: name(c.deductionCase.truth.culpritId), headline: pack.verdict.replace("{person}", name(c.deductionCase.truth.culpritId)), motive: c.deductionCase.truth.motive, method: c.deductionCase.truth.method, timeline: c.deductionCase.truth.trueTimeline.map(t => ({ time: t.time, event: t.event })).sort((a, b) => a.time.localeCompare(b.time)), ending: [...ref.script.ending] } } : {})
   };
@@ -224,10 +267,11 @@ export function executeTownInvestigation(input: { world: WorldState; sceneId: st
     const target = input.ref.script.targets.find(t => t.id === command.targetId);
     if (!target || target.sceneId !== sceneId) throw new InvestigationError("需要亲自到达这处地点，才能核对物品。");
     // Saves from before case two carry no `needsPresent`; the authored pack still knows.
+    if (!targetUnlocked(input.ref, target, session)) throw new InvestigationError("先完成前一步当面核对，再来翻看这项物品。");
     const needsPresent = target.needsPresent ?? authoredEvidence(pack, target.evidenceId)?.needsPresent;
     if (needsPresent && !input.observedNpcIds.includes(needsPresent)) {
       const who = world.npcs.find(n => n.id === needsPresent);
-      throw new InvestigationError(`请等${who?.role ?? ""}${who?.name ?? "相关居民"}回来，再请对方一起核对。`);
+      throw new InvestigationError(`${who?.name ?? "相关居民"}不在场，暂时不能翻看。`);
     }
     // A clue found before the weather turned stays in the notebook; only an unfound one is blocked.
     const weather = target.weather ?? authoredEvidence(pack, target.evidenceId)?.weather;

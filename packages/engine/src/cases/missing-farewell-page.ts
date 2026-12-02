@@ -44,12 +44,12 @@ export const MISSING_FAREWELL_PAGE: CasePack = {
   },
   revisions: {
     [ZHOU]: { 7: "我确实在警务所停过。旧住户托我把回信誊成大字，我怕问来问去又问到收信人，才说只是路过。陆行舟替我压纸，从落笔到封信一直在旁边；我没去车站，也没见过被撕下的那页。" },
-    [GU]: { 3: "那页是我折进去的。验完夹子以后，我又打开过它。我当年答应过那位旅客不公开去向，却没把请求转给档案室，今天才想用藏页补救。旧书是我的，留言册不是；不能拿自己的承诺替大家作决定。" }
+    [GU]: { 2: "那条作废时刻表纸确实是我 G04 册里剪下的书签，我把它压在夹背，是为了让扣子合严。我承认自己动过夹子，但没有取走第十七页；那页后来去哪儿，我不想凭这张纸猜。", 3: "那页是我折进去的。验完夹子以后，我又打开过它。我当年答应过那位旅客不公开去向，却没把请求转给档案室，今天才想用藏页补救。旧书是我的，留言册不是；不能拿自己的承诺替大家作决定。" }
   },
   evidence: [
     { n: 1, at: "station", title: "展示夹里的纸茬", text: "留言册第十七页沿夹边留下不规则纸茬，铅笔骑缝线断在右下角。程渡的验扣条记着：站台电波钟 05:16，书页与线均完整；05:26 返回，原页不见。前后两条均有他和顾远山的签名。", meaning: "缺页发生在 05:16—05:26，不能解释为原先就少了一页；断线可与寻回的原页核验。", related: [CHENG, GU], search: "检查展示夹的纸茬" },
-    { n: 2, at: "station", title: "压在夹背的折纸条", text: "展示夹背压着一条作废时刻表纸，两个折角夹住刚脱落的纸屑。纸条页码是四十八，另一边有半个红色方框；柜台值班本列着顾远山自用的旧册编号 G04，注明第四十八页已剪作书签。", meaning: "用作折叠护条的是顾远山旧册中的纸，但纸条可被别人取用，需与原页所在的旧册合看。", related: [GU], search: "翻看展示夹背的折纸条" },
-    { n: 3, at: "station", title: "旧时刻册中的折页", text: "顾远山在场翻开自用的 G04 作废时刻册，夹层里有折起的第十七页。撕口和展示夹纸茬吻合，骑缝铅笔线接得上；册内第四十八页的缺口与折纸条红框相合。双方把三处接缝记入清点联，原件重新封存。", meaning: "同一旧册的护条留在展示夹，原页藏在册内，构成从打开夹子到折页藏匿的连续物证；不是只凭旧书归属定罪。", related: [GU, CHENG], contradicts: [GU], search: "与站员共同清点旧时刻册", needsPresent: GU },
+    { n: 2, at: "station", title: "压在夹背的折纸条", text: "展示夹背压着一条作废时刻表纸，两个折角夹住刚脱落的纸屑。纸条页码是四十八，另一边有半个红色方框；柜台值班本列着顾远山自用的旧册编号 G04，注明第四十八页已剪作书签。", meaning: "用作折叠护条的是顾远山旧册中的纸，但纸条可被别人取用，需与原页所在的旧册合看。", related: [GU], contradicts: [GU], search: "翻看展示夹背的折纸条" },
+    { n: 3, at: "station", title: "旧时刻册中的折页", text: "顾远山在场翻开自用的 G04 作废时刻册，夹层里有折起的第十七页。撕口和展示夹纸茬吻合，骑缝铅笔线接得上；册内第四十八页的缺口与折纸条红框相合。双方把三处接缝记入清点联，原件重新封存。", meaning: "同一旧册的护条留在展示夹，原页藏在册内，构成从打开夹子到折页藏匿的连续物证；不是只凭旧书归属定罪。", related: [GU, CHENG], contradicts: [GU], search: "与站员共同清点旧时刻册", needsPresent: GU, requiresChallenge: { npcId: GU, evidenceId: 2 } },
     { n: 4, at: "post", title: "保密请求的留底联", text: "邮局留底联上，一位旧旅客请顾远山不要公开留言册第十七页所写的去向。顾远山签收并回写『我会转交』，转交栏空白。今早送达的重印通知写着中午截稿；他的回条只有『能否不印此页』，尚未寄出。", meaning: "他有保护旅客隐私和掩盖未转交请求的双重动机；信件本身不证明他撕了书页。", related: [GU, ZHOU], search: "核对保密请求的留底联" },
     { n: 5, at: "cafe", title: "05:18 的豆浆小票", text: "收银机打印的小票记着 05:18，白露买热豆浆。宋棠在留底上补记：白露进门后坐到 05:30，花篮一直放在她脚边。门旁的步行导引标明，车站到咖啡馆沿最短的路也要五分钟。", meaning: "白露最晚 05:13 已离开车站，早于 05:16 书页仍完整的交接；窗口内她不可能往返。", related: [BAI, SONG], search: "查看收银机的豆浆小票" },
     { n: 6, at: "inn", title: "照片背面的双人核号页", text: "旅馆前台的核号页由林阿梨和沈映交替写了十六个编号，起止为电波钟 05:12—05:32。两人在页底注明全程一人报号、一人找图，没有交接或离开；附着的车站拍摄预约单盖着『未到』。", meaning: "连续双人工作覆盖整个缺页窗口，拍摄预约不能证明沈映到过车站。", related: [SHEN, LIN], search: "核对前台的照片编号页" },
@@ -64,7 +64,7 @@ export const MISSING_FAREWELL_PAGE: CasePack = {
     { key: "intact", time: "05:16", at: "station", type: "witness", actors: [CHENG, GU], summary: "程渡验好展示夹扣子，看见第十七页与骑缝线完整，和顾远山签字后去门外量告示架。", tags: ["opportunity"], clue: 1 },
     { key: "private-letter", time: "05:16", at: "police", type: "alibi", actors: [ZHOU, LU], summary: "周砚在警务所门廊誊写旧住户的私人回信，陆行舟全程压纸，到 05:26 封信才停。", tags: ["alibi"], clue: 7, publicVersion: "周砚称只是路过警务所，没有进去停留。", contradictedBy: [7] },
     { key: "coffee", time: "05:18", at: "cafe", type: "alibi", actors: [BAI, SONG], summary: "白露买豆浆后坐到 05:30，收银机打印 05:18 的小票。", tags: ["alibi"], clue: 5 },
-    { key: "fold-strip", time: "05:19", at: "station", type: "obtain_item", actors: [GU], summary: "顾远山拿自己 G04 旧时刻册第四十八页剪成的书签做折纸护条，重新打开展示夹。", tags: ["means"], clue: 2 },
+    { key: "fold-strip", time: "05:19", at: "station", type: "obtain_item", actors: [GU], summary: "顾远山拿自己 G04 旧时刻册第四十八页剪成的书签做折纸护条，重新打开展示夹。", publicVersion: "我只把自己做的书签压在夹背，让扣子合严，没有再打开夹子。", contradictedBy: [2], tags: ["means"], clue: 2 },
     { key: "remove-page", time: "05:20", at: "station", type: "obtain_item", actors: [GU], summary: "顾远山沿夹边撕下第十七页，折进 G04 旧册夹层，把展示夹扣回，折纸护条留在夹背。", tags: ["means", "staging"], clue: 1 },
     { key: "hide-page", time: "05:21", at: "station", type: "forensic_clue", actors: [GU], summary: "顾远山将夹有原页的 G04 旧册放回柜台抽屉，原页和护条的接缝均留存。", tags: ["trace"], clue: 3, publicVersion: "顾远山称验扣后到发现缺页前，自己没有再打开展示夹。", contradictedBy: [3] },
     { key: "found", time: "05:26", at: "station", type: "incident", actors: [CHENG, GU], summary: "程渡回来交告示架尺寸，发现第十七页不见，两人在验扣条上补签缺页的时间。", tags: ["nonfatal_incident"] },

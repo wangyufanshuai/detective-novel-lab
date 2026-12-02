@@ -72,7 +72,10 @@ try {
   act({ kind: "arrive", sceneId: "police" }); act({ kind: "case-search", targetId: "rb-search-4" });
   act({ kind: "arrive", sceneId: "post" }); act({ kind: "case-search", targetId: "rb-search-5" });
   act({ kind: "arrive", sceneId: "inn" }); act({ kind: "case-search", targetId: "rb-search-6" });
-  act({ kind: "arrive", sceneId: "station" }); const search = act({ kind: "case-search", targetId: "rb-search-7" });
+  act({ kind: "arrive", sceneId: "station" });
+  const stationTarget = view.investigation.searchTargets.find(target => target.id === "rb-search-7");
+  assert.deepEqual(stationTarget?.needsPresent, { npcId: "rb-gu-yuanshan", name: "顾远山", present: stationTarget.needsPresent.present });
+  const search = act({ kind: "case-search", targetId: "rb-search-7" });
   assert.equal(view.investigation.clues.length, 8);
   assert.deepEqual(view.investigation.leads, []);
   assert.equal(commandTownPlay(credentials, search).view.time, view.time);
@@ -81,6 +84,8 @@ try {
   act({ kind: "case-submit", theory });
   assert.equal(view.investigation.solved, false); assert.equal(view.investigation.resolution, undefined);
   const generic = view.investigation.message;
+  assert(view.investigation.rejection?.lines.some(line => line.includes("宋棠")), "Rejection must name an uncorrected witness");
+  assert(view.investigation.rejection?.lines.length > 0, "Rejection must expose structured guidance");
   act({ kind: "case-submit", theory: { ...theory, culpritId: "rb-zhou-yan" } });
   assert.equal(view.investigation.message, generic);
   assert.equal(view.investigation.solved, false);
@@ -92,7 +97,7 @@ try {
   assert(view.investigation.conversations.at(-1).answer.includes("07:18"));
   act({ kind: "case-submit", theory: { ...theory, proof: { ...theory.proof, motiveEvidenceIds: ["rb-clue-05"] } } });
   assert.equal(view.investigation.solved, false);
-  const accepted = act({ kind: "case-submit", theory });
+  const accepted = act({ kind: "case-submit", theory: { ...theory, proof: { ...theory.proof, methodEvidenceIds: [...theory.proof.methodEvidenceIds, "rb-clue-05"] } } });
   assert(view.investigation.solved); assert.equal(view.investigation.resolution.person, "许知微"); assert.equal(view.investigation.resolution.ending.length, 3);
   assert.equal(view.investigation.resolution.timeline.length, 17);
   assert.equal(view.investigation.casePeople, undefined);
@@ -237,16 +242,17 @@ try {
   fail({ kind: "case-search", targetId: "rb2-search-1" });
   check("third-case-opens-with-clean-evidence-and-two-archived-cases");
   for (const targetId of ["rb3-search-1", "rb3-search-2", "rb3-search-8"]) act({ kind: "case-search", targetId });
+  assert(!view.investigation.searchTargets.some(target => target.id === "rb3-search-3"), "Third-case fold should stay hidden before the keeper challenge");
   // The original remains in the station: its custodian must open the book.
   for (let tries = 0; !view.residents.some(p => p.npcId === "rb-gu-yuanshan" && p.visibility === "observed"); tries++) {
     assert(tries < 48, "Station custodian did not return within a day");
     fail({ kind: "case-search", targetId: "rb3-search-3" });
     act({ kind: "wait", minutes: 30 });
   }
-  act({ kind: "case-search", targetId: "rb3-search-3" });
   act({ kind: "case-question", characterId: "rb-gu-yuanshan" });
   act({ kind: "case-challenge", characterId: "rb-gu-yuanshan", evidenceId: "rb3-clue-02" });
-  assert.equal(view.investigation.conversations.at(-1).corrected, false);
+  assert(view.investigation.conversations.at(-1).corrected);
+  act({ kind: "case-search", targetId: "rb3-search-3" });
   act({ kind: "case-challenge", characterId: "rb-gu-yuanshan", evidenceId: "rb3-clue-03" });
   assert(view.investigation.conversations.at(-1).corrected);
   searchAt("post", "rb3-search-4"); searchAt("cafe", "rb3-search-5");

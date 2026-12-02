@@ -16,6 +16,7 @@ import { createNoirTestLoader } from "./noir-player-test-loader.mjs";
 const args = new Set(process.argv.slice(2));
 const root = process.cwd();
 const diagnose = args.has("--diagnose");
+const rhythm = args.has("--rhythm");
 const repetitions = Number([...args].find(arg => arg.startsWith("--repeat="))?.split("=")[1] ?? 1);
 if (!Number.isSafeInteger(repetitions) || repetitions < 1) throw new Error("--repeat requires a positive integer");
 const { load } = createNoirTestLoader(root);
@@ -183,18 +184,34 @@ function playthrough(bundles, attempt) {
   try {
     const started = startTownPlay();
     let view = started.result.view, n = 0;
+    const rhythmCases = [];
+    let currentRhythm = null;
+    const absoluteViewMinute = value => (value.day - 1) * 1440 + Number(value.time.slice(0, 2)) * 60 + Number(value.time.slice(3));
     let commandKind;
     const diagnostic = details => {
       if (diagnose) recordPlayDiagnostic(run, { attempt, action: commandKind, day: view.day, time: view.time, commands: n, ...details }, repository.getDb());
     };
     diagnostic({ phase: "start" });
-    const act = input => { commandKind = input.kind; view = commandTownPlay(started.credentials, { ...input, actionId: `check-${++n}`, expectedSessionRevision: view.revision, expectedWorldRevision: view.worldRevision }).view; return view; };
+    const act = input => {
+      commandKind = input.kind;
+      const before = view;
+      view = commandTownPlay(started.credentials, { ...input, actionId: `check-${++n}`, expectedSessionRevision: view.revision, expectedWorldRevision: view.worldRevision }).view;
+      if (currentRhythm) {
+        const elapsed = absoluteViewMinute(view) - absoluteViewMinute(before);
+        currentRhythm.gameMinutes += elapsed;
+        if (input.kind === "arrive") currentRhythm.walkMinutes += view.lastArrival?.minutes ?? elapsed;
+        if (input.kind === "wait") currentRhythm.waitMinutes += elapsed;
+        if (input.kind === "rest") currentRhythm.overnightMinutes += elapsed;
+      }
+      return view;
+    };
     const seen = id => view.residents.some(p => p.npcId === id && p.visibility === "observed");
     const find = (id, prefer) => {
       const order = [...new Set([prefer, ...RIVERBEND_VISITABLE_SCENES, "town-square"].filter(Boolean))];
       for (let round = 0; round < 10; round++) {
         for (const sceneId of prefer ? [prefer] : order) { act({ kind: "arrive", sceneId }); if (seen(id)) return; }
         act({ kind: "wait", minutes: 30 });
+        if (currentRhythm) currentRhythm.residentWaitMinutes += 30;
       }
       throw new Error(`游戏里找不到 ${npcName(id)}${prefer ? `（在${placeName(prefer)}等了五个小时）` : ""}`);
     };
@@ -210,19 +227,27 @@ function playthrough(bundles, attempt) {
       const step = label => { stepLabel = label; };
       let stepLabel = "";
       try {
-        if (dayOf(pack) > view.day) { step(`在旅馆过夜，等到第 ${dayOf(pack)} 天早上`); sleepUntil(dayOf(pack)); }
+        if (dayOf(pack) > view.day) { currentRhythm = null; step(`在旅馆过夜，等到第 ${dayOf(pack)} 天早上`); sleepUntil(dayOf(pack)); }
+        currentRhythm = { key: pack.key, title: pack.title, day: dayOf(pack), startTime: null, endTime: null, gameMinutes: 0, walkMinutes: 0, waitMinutes: 0, residentWaitMinutes: 0, fogWaitMinutes: 0, overnightMinutes: 0 };
         step(`在 ${pack.commission.openAt[0]} 领取委托`);
         act({ kind: "arrive", sceneId: pack.commission.openAt[0] });
         act({ kind: "case-open" });
         if (view.investigation?.title !== pack.title) throw new Error(`领取到的是「${view.investigation?.title}」，不是本案`);
+        currentRhythm.startTime = `${view.day} ${view.time}`;
         // Like a careful player: marks the rain will wash away first, and wait out thick fog.
         const order = pack.evidence.map((e, i) => ({ e, i })).sort((a, b) => Number(b.e.weather === "washes-away") - Number(a.e.weather === "washes-away"));
         for (const { e, i } of order) {
           step(`搜查物证 ${e.n}「${e.title}」`);
           if (e.needsPresent) find(e.needsPresent, e.at); else act({ kind: "arrive", sceneId: e.at });
+          if (e.requiresChallenge) {
+            find(e.requiresChallenge.npcId, e.at);
+            act({ kind: "case-question", characterId: e.requiresChallenge.npcId });
+            act({ kind: "case-challenge", characterId: e.requiresChallenge.npcId, evidenceId: `${pack.ids.clue}-${String(e.requiresChallenge.evidenceId).padStart(2, "0")}` });
+          }
           for (let round = 0; e.weather === "needs-clear-air" && evidenceWeatherBlock(e.weather, dayOf(pack), { day: view.day, currentTime: view.time }, RIVERBEND_PLAY_DAYS); round++) {
             if (round > 24) throw new Error(`等了十二个小时，雾还没散，搜不了物证 ${e.n}`);
             act({ kind: "wait", minutes: 30 });
+            if (currentRhythm) currentRhythm.fogWaitMinutes += 30;
           }
           act({ kind: "case-search", targetId: `${pack.ids.search}-${i + 1}` });
         }
@@ -244,14 +269,24 @@ function playthrough(bundles, attempt) {
         step(`按 answer 提交正确结论`);
         act({ kind: "case-submit", theory: theory(pack.culpritId) });
         if (!view.investigation.solved) throw new Error(`正确结论没有被接受。检查 answer.motive / answer.method 是否就是证明动机和手法的物证，以及 decisive 和 reasoning`);
+        currentRhythm.endTime = `${view.day} ${view.time}`;
+        currentRhythm.deadlineRemainingMinutes = RIVERBEND_PLAY_DAYS * 1440 - absoluteViewMinute(view);
+        rhythmCases.push(currentRhythm);
         console.log(`  ✓ ${pack.key}《${pack.title}》从领取到结案可以玩通（游戏内时间 第 ${view.day} 天 ${view.time}）`);
         diagnostic({ phase: "case-completed", caseKey: pack.key });
       } catch (error) {
+        if (currentRhythm) rhythmCases.push({ ...currentRhythm, failed: true, error: error.message });
         diagnostic({ phase: "case-failed", caseKey: pack.key, stage: stepLabel,
           error: { name: error.name, code: error.code, message: error.message, stack: error.stack } });
         report(pack, `试玩卡在「${stepLabel}」：${error.message}`);
         return;
       }
+    }
+    if (rhythm && rhythmCases.length) {
+      const report = { schema: "riverbend-rhythm-report.v1", generatedAt: new Date().toISOString(), cases: rhythmCases,
+        anomalies: rhythmCases.flatMap(item => [item.waitMinutes > 60 ? `${item.key}: 单宗等待超过 60 分钟` : null, item.deadlineRemainingMinutes < 120 ? `${item.key}: 期限余量少于 2 小时` : null].filter(Boolean)) };
+      fs.writeFileSync(path.join(root, "outputs", "riverbend-rhythm-report.json"), JSON.stringify(report, null, 2) + "\n");
+      console.log(`  节奏报告 ${path.join(root, "outputs", "riverbend-rhythm-report.json")}`);
     }
     // The notebook's end page: per-case figures, and a fresh notebook once every case is filed.
     if (bundles.length === RIVERBEND_CASES.length) {

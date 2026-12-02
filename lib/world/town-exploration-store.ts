@@ -11,11 +11,13 @@ import { enableTownResidentWork, prepareResidentWorkDecision, queueResidentWorkD
 import { chooseResidentWork, residentDecisionProviderFromEnv, type ResidentDecisionProvider } from "./resident-decision-provider";
 import { executeTownArrival, TOWN_PLAY_TICK_POLICY, observeTownResidents, startTownExploration, townExplorationPlayerView, validateTownExplorationBinding, type TownExplorationBinding, type TownExplorationState } from "@/packages/engine/src/town-exploration";
 import type { WorldEvent, WorldState } from "@/packages/engine/src/world-types";
-import type { TownPlayCommand, TownPlayResult, TownPlayView, TownRestView, TownCaseSeriesView } from "@/lib/town-play-contract";
+import type { TownPlayAction, TownPlayCommand, TownPlayResult, TownPlayView, TownRestView, TownCaseSeriesView } from "@/lib/town-play-contract";
 import { confirmTownCaseAppointments, executeTownInvestigation, projectTownInvestigation, projectTownCommission, projectClosedCases, projectCaseSeries, syncTownCaseDestinations, InvestigationError, type TownInvestigation } from "./riverbend-investigation";
 import { projectTownFinale } from "./riverbend-finale";
 import { pinnedTownPlayEventIds } from "./riverbend-play-window";
 import { CLASSIC_LIVING_ACTORS, CLASSIC_LIVING_ASSET_SHA256, CLASSIC_LIVING_PLACES, CLASSIC_LIVING_REVISION } from "@/lib/classic-living-contract";
+import { RIVERBEND_CASES } from "@/packages/engine/src/riverbend-case";
+import { evidenceWeatherBlock } from "@/packages/engine/src/riverbend-weather";
 
 export class TownPlayError extends Error {
   constructor(public code: string, message: string, public status = 409) { super(message); this.name = "TownPlayError"; }
@@ -188,6 +190,79 @@ export function startTownPlay(existing?: TownPlayCredentials, profile: TownPlayP
     db.prepare("insert into town_exploration_sessions (id, world_id, owner_hash, data, updated_at) values (?, ?, ?, ?, ?)").run(credentials.id, world.id, digest(credentials.secret), JSON.stringify(session), now);
     return { credentials, result: { view: project(world, session), replayed: false } satisfies TownPlayResult };
   }).immediate();
+}
+
+export function isRiverbendSeedEntryEnabled() {
+  return process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+}
+
+/**
+ * Development/test fixture entry. It deliberately drives the same public
+ * command path as a player. No world row is rewritten directly, so receipts,
+ * event logs, migrations and replay checks exercise the normal route.
+ */
+export function seedTownPlayToCase(credentials: TownPlayCredentials, ordinal: number): TownPlayResult {
+  if (!isRiverbendSeedEntryEnabled()) throw new TownPlayError("TEST_ENTRY_DISABLED", "第 N 宗测试存档只在开发和测试环境开放。", 404);
+  if (!Number.isInteger(ordinal) || ordinal < 1 || ordinal > RIVERBEND_CASES.length) throw new TownPlayError("BAD_TEST_CASE", `测试存档只支持第 1—${RIVERBEND_CASES.length} 宗。`, 400);
+  let view = readTownPlay(credentials, "riverbend");
+  if (view.investigation || (view.closedCases?.length ?? 0) > 0) throw new TownPlayError("TEST_ENTRY_REQUIRES_FRESH", "请用一本新手记进入第 N 宗测试存档。", 409);
+  let action = 0;
+  const act = (input: TownPlayAction) => {
+    view = commandTownPlay(credentials, { ...input, actionId: `seed-case-${ordinal}-${++action}`, expectedSessionRevision: view.revision, expectedWorldRevision: view.worldRevision }).view;
+    return view;
+  };
+  const arrive = (sceneId: string) => act({ kind: "arrive", sceneId });
+  const wait = (minutes: 15 | 30 | 60) => act({ kind: "wait", minutes });
+  const find = (npcId: string, preferred?: string) => {
+    const scenes = [...new Set([preferred, ...RIVERBEND_VISITABLE_SCENES, "town-square"].filter(Boolean))] as string[];
+    for (let round = 0; round < 12; round += 1) {
+      for (const sceneId of scenes) {
+        arrive(sceneId);
+        if (view.residents.some(person => person.npcId === npcId && person.visibility === "observed")) return;
+      }
+      wait(30);
+    }
+    throw new TownPlayError("TEST_ENTRY_TIMEOUT", `测试存档无法等到${npcId}到场。`, 409);
+  };
+  const sleepUntil = (day: number) => {
+    while (view.day < day) {
+      arrive("inn");
+      while (!view.rest?.open) wait(60);
+      act({ kind: "rest" });
+    }
+  };
+  const solve = (pack: typeof RIVERBEND_CASES[number]) => {
+    if ((pack.day ?? 1) > view.day) sleepUntil(pack.day ?? 1);
+    arrive(pack.commission.openAt[0]);
+    act({ kind: "case-open" });
+    const order = pack.evidence.map((e, index) => ({ e, index })).sort((a, b) => Number(b.e.weather === "washes-away") - Number(a.e.weather === "washes-away"));
+    for (const { e, index } of order) {
+      if (e.needsPresent) find(e.needsPresent, e.at); else arrive(e.at);
+      if (e.requiresChallenge) {
+        find(e.requiresChallenge.npcId, e.at);
+        act({ kind: "case-question", characterId: e.requiresChallenge.npcId });
+        act({ kind: "case-challenge", characterId: e.requiresChallenge.npcId, evidenceId: `${pack.ids.clue}-${String(e.requiresChallenge.evidenceId).padStart(2, "0")}` });
+      }
+      while (e.weather === "needs-clear-air" && evidenceWeatherBlock(e.weather, pack.day ?? 1, { day: view.day, currentTime: view.time }, 3)) wait(30);
+      act({ kind: "case-search", targetId: `${pack.ids.search}-${index + 1}` });
+    }
+    const theory = (culpritId: string) => ({ culpritId, motive: "", method: "", evidenceIds: view.investigation!.clues.map(clue => clue.id), proof: { motiveEvidenceIds: pack.answer.motive.map(n => `${pack.ids.clue}-${String(n).padStart(2, "0")}`), methodEvidenceIds: pack.answer.method.map(n => `${pack.ids.clue}-${String(n).padStart(2, "0")}`) } });
+    const wrong = pack.suspectIds.find(id => id !== pack.culpritId)!;
+    act({ kind: "case-submit", theory: theory(wrong) });
+    for (const [npcId, byClue] of Object.entries(pack.revisions)) {
+      find(npcId);
+      act({ kind: "case-question", characterId: npcId });
+      for (const n of Object.keys(byClue)) act({ kind: "case-challenge", characterId: npcId, evidenceId: `${pack.ids.clue}-${String(n).padStart(2, "0")}` });
+    }
+    act({ kind: "case-submit", theory: theory(pack.culpritId) });
+    if (!view.investigation?.solved) throw new TownPlayError("TEST_ENTRY_FAILED", `测试存档无法结案${pack.title}。`, 409);
+  };
+  for (let index = 0; index < ordinal - 1; index += 1) solve(RIVERBEND_CASES[index]);
+  const target = RIVERBEND_CASES[ordinal - 1];
+  if ((target.day ?? 1) > view.day) sleepUntil(target.day ?? 1);
+  arrive(target.commission.openAt[0]);
+  act({ kind: "case-open" });
+  return { view, replayed: false };
 }
 
 /** Every state change and durable retry receipt shares one SQLite transaction.

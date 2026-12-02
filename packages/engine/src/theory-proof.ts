@@ -54,12 +54,10 @@ export function evaluateTheoryProof(
       missing.push(`${label} proof must use discovered evidence selected in the theory.`);
       return false;
     }
-    const relevant = new Set(obligations.flatMap((item) => item.evidenceIds));
     const covered = obligations.length > 0
       && obligations.every((item) => item.characterIds.includes(theory.culpritId)
         && item.evidenceIds.length > 0
-        && item.evidenceIds.every((id) => assigned.has(id)))
-      && assignedIds.every((id) => relevant.has(id));
+        && item.evidenceIds.every((id) => assigned.has(id)));
     if (!covered) missing.push(`${label} evidence assignments do not close the required proof for the accused character.`);
     return covered;
   }

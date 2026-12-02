@@ -49,7 +49,7 @@ export type CasePack = {
   statements: Record<string, string>;
   /** Clue number → resident → corrected statement. */
   revisions: Record<string, Record<number, string>>;
-  evidence: Array<{ n: number; at: string; title: string; text: string; meaning: string; related: string[]; contradicts?: string[]; search: string; needsPresent?: string;
+  evidence: Array<{ n: number; at: string; title: string; text: string; meaning: string; related: string[]; contradicts?: string[]; search: string; needsPresent?: string; requiresChallenge?: { npcId: string; evidenceId: number };
     /** Weather this clue depends on: "washes-away" (lost to the first real rain after the case opens) or "needs-clear-air" (cannot be checked in thick fog). */
     weather?: EvidenceWeather }>;
   history: Array<{ key: string; time: string; at: string; type: WorldEvent["type"]; actors: string[]; summary: string; tags?: string[]; clue?: number; publicVersion?: string; contradictedBy?: number[] }>;
@@ -69,7 +69,7 @@ export type CasePack = {
 
 export type CaseScript = {
   revision: string;
-  targets: Array<{ id: string; sceneId: string; label: string; evidenceId: string; needsPresent?: string; weather?: EvidenceWeather }>;
+  targets: Array<{ id: string; sceneId: string; label: string; evidenceId: string; needsPresent?: string; requiresChallenge?: { npcId: string; evidenceId: string }; weather?: EvidenceWeather }>;
   statements: Record<string, string>;
   revisions: Record<string, Record<string, string>>;
   ending: string[];
@@ -140,7 +140,7 @@ export function buildCasePackage(world: WorldState, pack: CasePack, now: string)
   const caseFromLog: CaseFromLog = { id, worldId: world.id, sourceEventIds: events.map(e => e.id), deathEventId: "", triggeredEventId: eventId(k.trigger), triggerKind: "nonfatal_incident", generationProfile, sourceMap, testimonies, deductionCase, qualityReport: buildCaseQualityReport(enrichedWorld, events, { deductionCase, generationProfile, testimonies }), validation: validateWorldCase(enrichedWorld, events, deductionCase), createdAt: now };
   const script: CaseScript = {
     revision: pack.revision, statements, revisions,
-    targets: pack.evidence.map((e, index) => ({ id: `${pack.ids.search}-${index + 1}`, sceneId: e.at, label: e.search, evidenceId: clue(e.n), ...(e.needsPresent ? { needsPresent: e.needsPresent } : {}), ...(e.weather ? { weather: e.weather } : {}) })),
+  targets: pack.evidence.map((e, index) => ({ id: `${pack.ids.search}-${index + 1}`, sceneId: e.at, label: e.search, evidenceId: clue(e.n), ...(e.needsPresent ? { needsPresent: e.needsPresent } : {}), ...(e.requiresChallenge ? { requiresChallenge: { npcId: e.requiresChallenge.npcId, evidenceId: clue(e.requiresChallenge.evidenceId) } } : {}), ...(e.weather ? { weather: e.weather } : {}) })),
     ending: pack.ending
   };
   const bundle = { caseFromLog, events, memories, script };
@@ -171,7 +171,10 @@ export function validateCasePackage(world: WorldState, bundle: CasePackage, wind
     if (!refs.length || refs.some(id => !events.some(v => v.id === id && v.evidenceId === e.id))) errors.push(`Unbacked clue ${e.id}`);
     if (!script.targets.some(t => t.evidenceId === e.id && t.sceneId === e.location)) errors.push(`Unsearchable clue ${e.id}`);
   }
-  for (const t of script.targets) if (t.needsPresent && !npcIds.has(t.needsPresent)) errors.push(`Unknown present resident ${t.id}`);
+  for (const t of script.targets) {
+    if (t.needsPresent && !npcIds.has(t.needsPresent)) errors.push(`Unknown present resident ${t.id}`);
+    if (t.requiresChallenge && (!npcIds.has(t.requiresChallenge.npcId) || !script.revisions[t.requiresChallenge.npcId]?.[t.requiresChallenge.evidenceId])) errors.push(`Invalid challenge unlock ${t.id}`);
+  }
   for (const m of memories) if (!eventIds.has(m.eventId) || m.worldId !== world.id || !events.some(e => e.id === m.eventId && e.actorIds.includes(m.npcId))) errors.push(`Unsupported direct memory ${m.id}`);
   for (const [npcId, revisions] of Object.entries(script.revisions)) for (const evidenceId of Object.keys(revisions)) if (!c.testimonies.some(t => t.characterId === npcId && t.contradictionEvidenceIds.includes(evidenceId))) errors.push(`Unsupported revision ${npcId}`);
   const validation = validateWorldCase({ ...world, memories: [...world.memories, ...memories] }, events, c.deductionCase);

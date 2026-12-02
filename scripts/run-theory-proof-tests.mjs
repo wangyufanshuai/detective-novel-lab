@@ -135,8 +135,8 @@ for (const template of ["archive-blunt", "clocktower-locked-room", "clinic-poiso
   check(`${template}: swapped motive and method assignments are rejected`, () => {
     assert.equal(judge(alteredProof({ motiveEvidenceIds: theory.proof.methodEvidenceIds, methodEvidenceIds: theory.proof.motiveEvidenceIds })).accepted, false);
   });
-  check(`${template}: assigning every clue to both groups is rejected`, () => {
-    assert.equal(judge(alteredProof({ motiveEvidenceIds: discovered, methodEvidenceIds: discovered })).accepted, false);
+  check(`${template}: extra discovered evidence in both groups is allowed`, () => {
+    assert.equal(judge(alteredProof({ motiveEvidenceIds: discovered, methodEvidenceIds: discovered })).accepted, true);
   });
   check(`${template}: incomplete means proof is rejected despite full global selection`, () => {
     assert.equal(judge(alteredProof({ methodEvidenceIds: theory.proof.methodEvidenceIds.slice(1) })).accepted, false);
@@ -155,11 +155,11 @@ for (const template of ["archive-blunt", "clocktower-locked-room", "clinic-poiso
     hiddenCase.evidence.find((item) => item.id === theory.proof.motiveEvidenceIds[0]).discoverable = false;
     assert.equal(judgeTheory(hiddenCase, theory, discovered).accepted, false);
   });
-  check(`${template}: unrelated evidence assignment is rejected without naming the solution`, () => {
+  check(`${template}: extra discovered evidence assignment is allowed without naming the solution`, () => {
     const unrelated = discovered.find((id) => !theory.proof.motiveEvidenceIds.includes(id));
     const result = judge(alteredProof({ motiveEvidenceIds: [...theory.proof.motiveEvidenceIds, unrelated] }));
-    assert.equal(result.accepted, false);
-    assert.equal(result.missing.some((message) => message.includes("Motive evidence assignments")), true);
+    assert.equal(result.accepted, true);
+    assert.equal(result.missing.some((message) => message.includes("Motive evidence assignments")), false);
     assert.equal(result.missing.some((message) => theory.proof.motiveEvidenceIds.some((id) => message.includes(id))), false);
   });
   check(`${template}: repeated valid evidence does not change the result`, () => {

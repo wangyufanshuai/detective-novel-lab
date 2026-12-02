@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { commandTownPlay, commandTownWorkStep, readTownPlay, startTownPlay, TownPlayError, type TownPlayCredentials, type TownPlayProfile } from "@/lib/world/town-exploration-store";
+import { commandTownPlay, commandTownWorkStep, isRiverbendSeedEntryEnabled, readTownPlay, seedTownPlayToCase, startTownPlay, TownPlayError, type TownPlayCredentials, type TownPlayProfile } from "@/lib/world/town-exploration-store";
 import type { TownPlayCommand } from "@/lib/town-play-contract";
 
 function json(value: unknown, status = 200) {
@@ -44,6 +44,11 @@ export function createTownPlayHandlers(profile: TownPlayProfile, cookieName: str
           return response;
         }
         if (!credentials) throw new TownPlayError("SESSION_REQUIRED", "请先开始这一段河湾手记。", 401);
+        if (body.kind === "seed-case") {
+          if (!isRiverbendSeedEntryEnabled()) throw new TownPlayError("TEST_ENTRY_DISABLED", "第 N 宗测试存档只在开发和测试环境开放。", 404);
+          if (!Number.isInteger(body.caseOrdinal)) throw new TownPlayError("BAD_TEST_CASE", "请提供整数 caseOrdinal。", 400);
+          return json({ ok: true, data: seedTownPlayToCase(credentials, body.caseOrdinal as number) });
+        }
         readTownPlay(credentials, profile);
         const command = body as unknown as TownPlayCommand;
         return json({ ok: true, data: command.kind === "work-step" ? await commandTownWorkStep(credentials, command) : commandTownPlay(credentials, command) });
