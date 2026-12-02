@@ -138,7 +138,7 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
   const c = commission && active?.solved ? null : active;
   const [open, setOpen] = useState(true);
   // Small screens start folded so the street stays visible.
-  useEffect(() => { if (window.matchMedia("(max-width: 720px)").matches) setOpen(false); }, []);
+  useEffect(() => { if (window.matchMedia("(max-width: 720px), (max-height: 560px)").matches) setOpen(false); }, []);
   const step = caseNextStep(c, commission);
   const warning = seriesWarning(series);
   const closedCount = series?.cases.filter(x => x.state === "closed").length ?? 0;
