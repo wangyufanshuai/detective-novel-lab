@@ -65,6 +65,10 @@ export default function TownPlayClient() {
   const dialog = useRef<HTMLDialogElement>(null);
   const lastSnapshot = useRef<TownSnapshot>({ position: [0, -7], nearby: null, interaction: null, moving: false, areaId: "town-square" });
   const [areaId, setAreaId] = useState("town-square");
+  // A reload puts the detective back where the save says, before the scene has drawn a frame:
+  // a hidden tab may not draw for a while, and the stale square must not be walked to.
+  const [restoredKey, setRestoredKey] = useState("");
+  if (world.restore && world.restore.key !== restoredKey) { setRestoredKey(world.restore.key); setAreaId(world.restore.sceneId); }
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [destinations, setDestinations] = useState<TownDestination[]>([]);
@@ -287,7 +291,7 @@ export default function TownPlayClient() {
   const archived = closedCases.some(c => c.id === archiveId) ? archive.entries.find(c => c.id === archiveId) : undefined;
   const panelTitle = ({ journal: "河湾手记", case: "调查与推断", archive: "已结案手记", board: "案件看板", notes: "随手记", settings: "稍作停留", bag: "随身行囊", help: "如何探索河湾", people: "在河湾遇见的人" } as Record<string, string>)[panel ?? ""];
   const nextDestination = destinations.find(d => !knownVisited.includes(d.id));
-  const openLeads = new Map((world.view?.investigation?.solved ? [] : world.view?.investigation?.leads ?? []).map(lead => [lead.sceneId, lead.open]));
+  const openLeads = new Map((world.view?.investigation?.solved ? [] : world.view?.investigation?.leads ?? []).map(lead => [lead.sceneId, lead.open + (lead.locked ?? 0)]));
   const markScene = (sceneId: string) => { const target = destinations.find(d => d.id === sceneId); if (target) mark(target); };
   const placeTags = destinations.map(d => ({ id: d.id, label: d.label, visited: knownVisited.includes(d.id), leads: openLeads.get(d.id) ?? 0, marked: waypointName === d.label }));
   const hours = clockHours(world.view?.time);

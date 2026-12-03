@@ -44,7 +44,7 @@ export function TownCaseBook({ investigation: c, residents, disabled, command, i
   const visibleConversations = c.conversations.filter(line => (!witness || line.characterId === witness) && (!correctedOnly || line.corrected));
   const missing = missingTheoryFields(draft);
   const people = casePeople(c, residents, places);
-  const tabs = [{ id: "clues", label: `物证 ${c.clues.length}/${c.clues.length + c.leads.reduce((sum, lead) => sum + lead.open, 0)}` }, { id: "testimony", label: `证词 ${c.questionedIds.length}` }, { id: "theory", label: "整理推断" }, ...(c.solved ? [{ id: "ending", label: "案件归档" }] : [])] as const;
+  const tabs = [{ id: "clues", label: `物证 ${c.clues.length}/${c.clues.length + c.leads.reduce((sum, lead) => sum + lead.open + (lead.locked ?? 0), 0)}` }, { id: "testimony", label: `证词 ${c.questionedIds.length}` }, { id: "theory", label: "整理推断" }, ...(c.solved ? [{ id: "ending", label: "案件归档" }] : [])] as const;
   return <section className={styles.caseWork} aria-label="案件本">
     <div className={styles.caseHeading}><div><span className={styles.eyebrow}>河湾 · {c.ordinal}</span><h3>{c.title}</h3></div><span className={styles.caseSeal}>{c.solved ? "已归档" : "调查中"}</span></div>
     <p className={styles.prose}>{c.premise}</p>
@@ -128,7 +128,8 @@ export function caseNextStep(c: TownCaseView | null, commission?: TownCommission
   if (!c) return { title: "暂时没有委托", hint: "沿着街道走走，认一认河湾的居民。" };
   if (c.solved) return { title: c.title, hint: "案件已归档。可以回看证词与最后的经过。" };
   const open = c.leads.reduce((sum, lead) => sum + lead.open, 0);
-  if (open) return { title: c.title, hint: `还有 ${c.leads.length} 处地点有未核对的物品。` };
+  if (open) return { title: c.title, hint: `还有 ${c.leads.filter(lead => lead.open).length} 处地点有未核对的物品。` };
+  if (c.leads.some(lead => lead.locked)) return { title: c.title, hint: "还有东西要先拿物证当面问人，才会想到去查。" };
   if (!c.conversations.some(line => line.corrected)) return { title: c.title, hint: "物证已经齐了。回到居民面前，出示物证核对说法。" };
   return { title: c.title, hint: "整理动机、手法与时间，在案件本里提交结论。" };
 }
@@ -146,7 +147,7 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
   const order = (id: string) => { const index = places.findIndex(p => p.id === id); return index < 0 ? places.length : index; };
   const leads = c ? (c.solved ? [] : [...c.leads].sort((a, b) => order(a.sceneId) - order(b.sceneId))) : (commission?.primarySceneId ? [commission.primarySceneId] : (commission?.openAt ?? [])).map(sceneId => ({ sceneId, open: 0 }));
   const found = c?.clues.length ?? 0;
-  const total = c ? found + c.leads.reduce((sum, lead) => sum + lead.open, 0) : 0;
+  const total = c ? found + c.leads.reduce((sum, lead) => sum + lead.open + (lead.locked ?? 0), 0) : 0;
   // Only the appointments still worth a walk: witnesses not yet asked, keepers still awaited.
   const duties = c && !c.solved ? (c.casePeople ?? []).filter(p => caseKeeperAwaited(c, p) || (p.kinds.includes("witness") && !c.questionedIds.includes(p.npcId))).slice(0, 4) : [];
   const awaited = (sceneId: string) => c?.casePeople?.find(p => p.headingSceneId === sceneId && caseKeeperAwaited(c, p));
@@ -166,7 +167,7 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
     {open && <div className={styles.trackerBody}>
       <p>{step.hint}</p>
       {warning && <p className={styles.trackerWarn} role="status">{warning}</p>}
-      {leads.length > 0 && <ul>{leads.map(lead => <li key={lead.sceneId}><button onClick={() => onMark(lead.sceneId)} aria-label={`在地图上标记${label(lead.sceneId)}${lead.open ? `，${lead.open} 处待核对` : ""}`}><span aria-hidden="true">◇</span>{label(lead.sceneId).replace(/^河湾/, "")}{lead.open > 0 && <small aria-hidden="true">{lead.open}</small>}</button>{waitNote(lead.sceneId) && <em className={styles.trackerWait}>{waitNote(lead.sceneId)}</em>}</li>)}</ul>}
+      {leads.length > 0 && <ul>{leads.map(lead => <li key={lead.sceneId}><button onClick={() => onMark(lead.sceneId)} aria-label={`在地图上标记${label(lead.sceneId)}${lead.open ? `，${lead.open} 处待核对` : (lead as { locked?: number }).locked ? "，要先当面问人" : ""}`}><span aria-hidden="true">◇</span>{label(lead.sceneId).replace(/^河湾/, "")}{lead.open > 0 ? <small aria-hidden="true">{lead.open}</small> : (lead as { locked?: number }).locked ? <small aria-hidden="true">?</small> : null}</button>{waitNote(lead.sceneId) && <em className={styles.trackerWait}>{waitNote(lead.sceneId)}</em>}</li>)}</ul>}
       {duties.length > 0 && <ol className={styles.trackerPeople} aria-label="案件相关人">{duties.map(p => <li key={p.npcId} data-present={p.present}><strong>{p.name}</strong><span>{casePersonWhere(p, label, now) ?? p.role}</span></li>)}</ol>}
       {c && <div className={styles.trackerFoot}><span>证词 {c.questionedIds.length} · 更正 {c.conversations.filter(line => line.corrected).length}</span><span><button className={styles.textButton} onClick={onOpenBoard}>看板 <kbd>B</kbd></button><button className={styles.textButton} onClick={onOpenBook}>案件本 <kbd>K</kbd></button></span></div>}
     </div>}

@@ -131,11 +131,11 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
       </section>
 
       <section className={styles.boardClues} aria-label="物证">
-        <h3>物证 <small>{c.clues.length}/{c.clues.length + c.leads.reduce((sum, lead) => sum + lead.open, 0)} 已核对</small></h3>
+        <h3>物证 <small>{c.clues.length}/{c.clues.length + c.leads.reduce((sum, lead) => sum + lead.open + (lead.locked ?? 0), 0)} 已核对</small></h3>
         <div className={styles.boardPlaces}>
           {placeList.map(place => {
-            const found = c.clues.filter(e => e.sceneId === place.id), open = c.leads.find(lead => lead.sceneId === place.id)?.open ?? 0;
-            if (!found.length && !open) return null;
+            const found = c.clues.filter(e => e.sceneId === place.id), lead = c.leads.find(lead => lead.sceneId === place.id), open = lead?.open ?? 0, locked = lead?.locked ?? 0;
+            if (!found.length && !open && !locked) return null;
             return <div key={place.id} className={styles.boardPlace}>
               <h4>{place.label.replace(/^河湾/, "")}</h4>
               {found.map(e => <button key={e.id} data-board-clue={e.id} aria-pressed={pick?.kind === "clue" && pick.id === e.id} data-linked={linked("clue", e.id)}
@@ -143,6 +143,7 @@ export function TownCaseBoard({ investigation: c, residents, places, openBook, o
                 <span className={styles.boardPin} aria-hidden="true" /><strong>{e.title}</strong><span>{e.description}</span>
               </button>)}
               {Array.from({ length: open }, (_, i) => <div key={i} className={styles.boardBlank}>?<span>尚未核对</span></div>)}
+              {Array.from({ length: locked }, (_, i) => <div key={`l${i}`} className={styles.boardBlank}>?<span>先拿物证问问在场的人</span></div>)}
             </div>;
           })}
         </div>

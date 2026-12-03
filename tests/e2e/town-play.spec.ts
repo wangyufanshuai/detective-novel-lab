@@ -421,6 +421,112 @@ test.describe("town-play", () => {
     await expect(refusal).not.toContainText(c.clues[0].title);
   });
 
+  test("case six: rain washes a station trace away for good, and the room says so", async ({ page, isMobile }) => {
+    test.skip(isMobile, "one viewport covers the room list");
+    test.setTimeout(300_000);
+    await openTown(page);
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    const seeded = await page.evaluate(async () => (await fetch("/api/v1/town-play", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "seed-case", caseOrdinal: 6 }) })).json());
+    expect(seeded.ok).toBe(true);
+    type Target = { id: string; found: boolean; blocked?: { reason: string; lasting: boolean } };
+    type Case = { clues: Array<{ id: string }>; searchTargets: Target[]; leads: Array<{ sceneId: string; open: number }> };
+    const current = async () => (await page.evaluate(async () => (await fetch("/api/v1/town-play").then(r => r.json())).data.view.investigation)) as Case;
+    await act(page, { kind: "arrive", sceneId: "station" });
+    let washed: Target | undefined;
+    for (let hour = 0; hour < 8 && !washed; hour++) {
+      await act(page, { kind: "wait", minutes: 60 });
+      washed = (await current()).searchTargets.find(t => !t.found && t.blocked?.lasting);
+    }
+    expect(washed, "the evening rain reaches the station").toBeTruthy();
+    for (const target of (await current()).searchTargets.filter(t => !t.found && !t.blocked)) await act(page, { kind: "case-search", targetId: target.id });
+    const before = await current();
+    // A washed trace no longer counts as somewhere left to look.
+    expect(before.leads.find(l => l.sceneId === "station")?.open ?? 0).toBe(0);
+
+    await reloadTown(page);
+    await page.keyboard.press("e");
+    const lostSpot = page.getByLabel("房间里可以查看的地方").getByRole("button").filter({ hasText: "痕迹已被雨冲掉" });
+    await expect(lostSpot).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator("[class*=interiorTag][data-state='lost']")).toHaveCount(1);
+    await lostSpot.click();
+    await expect(page.locator("[class*=interiorSlip]")).toContainText(washed!.blocked!.reason);
+    expect((await current()).clues.length, "clicking it does not search").toBe(before.clues.length);
+    await page.keyboard.press("Escape");
+  });
+
+  test("a walk across the deadline opens the closing page, and the town stays usable", async ({ page, isMobile }) => {
+    test.skip(isMobile, "The taps are measured for the desktop camera.");
+    test.setTimeout(420_000);
+    await openTown(page, "/town-play?diagnostics=1");
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    const seeded = await page.evaluate(async () => (await fetch("/api/v1/town-play", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "seed-case", caseOrdinal: 10 }) })).json());
+    expect(seeded.ok).toBe(true);
+    type Clock = View & { day: number; sceneId: string; finale?: { visible: boolean } };
+    let view = await act(page, { kind: "wait", minutes: 60 }) as Clock;
+    while (view.day < 4 || view.time < "06:00") view = await act(page, { kind: "wait", minutes: 60 }) as Clock;
+    if (view.sceneId !== "town-square") view = await act(page, { kind: "arrive", sceneId: "town-square" }) as Clock;
+    // Every walk is a multiple of five minutes; the square to the station takes ten, so from 07:55 it runs past 08:00.
+    // Close the gap with quarter-hour waits and five-minute hops to the bookshop and back.
+    const left = () => 7 * 60 + 55 - (Number(view.time.slice(0, 2)) * 60 + Number(view.time.slice(3)));
+    while (left() > 0) {
+      if (left() % 15 === 0) view = await act(page, { kind: "wait", minutes: 15 }) as Clock;
+      else for (const sceneId of ["books", "town-square"]) view = await act(page, { kind: "arrive", sceneId }) as Clock;
+    }
+    expect([view.day, view.time, view.sceneId]).toEqual([4, "07:55", "town-square"]);
+
+    await reloadTown(page);
+    type Diag = { position: [number, number]; tapTarget: [number, number] | null; areaId: string };
+    const diag = () => page.locator("[data-town-scene]").evaluate(node => {
+      const d = (node as unknown as { townDiagnostics: Diag }).townDiagnostics;
+      return { position: d.position, tapTarget: d.tapTarget, areaId: d.areaId };
+    });
+    const box = (await page.locator("[data-town-scene] canvas").boundingBox())!;
+    const center = [box.x + box.width / 2, box.y + box.height / 2];
+    // Measure how screen offsets land on the ground, then tap toward the station door in a few hops.
+    const probe = async (dx: number, dy: number) => {
+      const from = (await diag()).position;
+      await page.mouse.click(center[0] + dx, center[1] + dy);
+      const to = (await diag()).tapTarget!;
+      await page.keyboard.down("w");
+      await expect.poll(async () => (await diag()).tapTarget, { timeout: 15_000 }).toBeNull();
+      await page.keyboard.up("w");
+      return [(to[0] - from[0]) / 200, (to[1] - from[1]) / 200];
+    };
+    const ex = await probe(200, 0), ey = await probe(0, 200);
+    const det = ex[0] * ey[1] - ey[0] * ex[1];
+    // Keep west of the cafe door on the way, or the cafe takes the arrival.
+    const route: Array<[number, number]> = [[-18, -2], [-26, 10.5]];
+    const finale = page.getByRole("dialog", { name: "这本手记合上了。" });
+    for (let hop = 0; hop < 10 && !(await finale.isVisible()); hop++) {
+      const d = await diag();
+      if (d.areaId === "station") break;
+      if (route.length > 1 && Math.hypot(route[0][0] - d.position[0], route[0][1] - d.position[1]) < 2) route.shift();
+      const wx = route[0][0] - d.position[0], wy = route[0][1] - d.position[1];
+      let sx = (wx * ey[1] - ey[0] * wy) / det, sy = (ex[0] * wy - wx * ex[1]) / det;
+      // Short hops stay clear of the HUD at the edges; a tap that sets no target is retried closer in.
+      const fit = Math.min(1, 250 / Math.abs(sx || 1), 250 / Math.abs(sy || 1));
+      sx *= fit; sy *= fit;
+      for (let tries = 0; tries < 3 && (await diag()).tapTarget === null; tries++, sx /= 2, sy /= 2) await page.mouse.click(center[0] + sx, center[1] + sy);
+      await expect.poll(async () => (await finale.isVisible()) || (await diag()).tapTarget === null, { timeout: 60_000 }).toBe(true);
+    }
+    await expect(finale).toBeVisible({ timeout: 60_000 });
+    await expect(finale).toContainText("第 4 天 08:00");
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible();
+    // The walk is cut off at 08:00: the save keeps the square, and the station does not count as visited.
+    const ended = await page.evaluate(async () => (await fetch("/api/v1/town-play").then(r => r.json())).data.view) as Clock;
+    expect([ended.sceneId, ended.time, ended.finale?.visible]).toEqual(["town-square", "08:00", true]);
+    await finale.getByRole("button", { name: "回看手记 →" }).click();
+    await expect(finale).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "手记已合上 · 查看总结" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "重试保存" })).toHaveCount(0);
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible();
+  });
+
   test("case path: open, search, question, board, wrong theory, solve", async ({ page }, testInfo) => {
     // Two full reloads of the 3D town plus the archive read: ~3 minutes on a busy dev machine.
     test.setTimeout(360_000);

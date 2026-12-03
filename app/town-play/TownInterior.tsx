@@ -57,6 +57,10 @@ function figure(coat: string, accent = "#e8dcc0") {
 
 /** A search that only opens while its keeper is in the room. */
 const absent = (t: TownCaseView["searchTargets"][number]) => !!t.needsPresent && !t.needsPresent.present;
+/** Rain has washed the trace away for good; fog only holds it for now. */
+const lost = (t: TownCaseView["searchTargets"][number]) => !!t.blocked?.lasting;
+const held = (t: TownCaseView["searchTargets"][number]) => absent(t) || (!!t.blocked && !t.blocked.lasting);
+const available = (t: TownCaseView["searchTargets"][number]) => !t.found && !held(t) && !lost(t);
 
 /** Inside a place. Walk with the same keys; E examines what is in reach. */
 export function TownInterior(props: Props) {
@@ -74,7 +78,8 @@ export function TownInterior(props: Props) {
 
   const c = view.investigation;
   // Searches the case counts here but has not shown yet: they open once the right person is confronted.
-  const unseen = c && !c.solved ? Math.max(0, (c.leads.find(l => l.sceneId === room.sceneId)?.open ?? 0) - c.searchTargets.filter(t => !t.found).length) : 0;
+  const lead = c?.leads.find(l => l.sceneId === room.sceneId);
+  const unseen = c && !c.solved ? lead?.locked ?? Math.max(0, (lead?.open ?? 0) - c.searchTargets.filter(t => !t.found).length) : 0;
   const commissionHere = !!view.commission && view.commission.openAt.includes(room.sceneId) && (!c || c.solved);
   const items: Item[] = useMemo(() => {
     const targets = c && !c.solved && !view.finale?.visible ? assignTargets(room, c.searchTargets) : new Map();
@@ -116,10 +121,11 @@ export function TownInterior(props: Props) {
       else { townSound().play("refuse"); setSlip({ title: "暂时不能领取", text: live.current.message || "稍后再试。", tone: "refuse" }); }
       return;
     }
-    const open = item.targets.find(t => !t.found && !absent(t));
-    const waiting = item.targets.find(t => !t.found && absent(t));
-    if (!open && waiting?.needsPresent && vc && !vc.solved) {
-      setSlip({ title: waiting.label, text: `${waiting.needsPresent.name}不在场，暂时不能翻看。等${waiting.needsPresent.name}回到${room.title}再来。`, tone: "refuse" });
+    const open = item.targets.find(available);
+    const waiting = item.targets.find(t => !t.found && held(t)) ?? item.targets.find(t => !t.found && lost(t));
+    if (!open && waiting && vc && !vc.solved) {
+      const text = waiting.blocked ? waiting.blocked.reason : `${waiting.needsPresent?.name}不在场，暂时不能翻看。等${waiting.needsPresent?.name}回到${room.title}再来。`;
+      setSlip({ title: waiting.label, text, tone: "refuse" });
       return;
     }
     if (open && vc && !vc.solved) {
@@ -356,8 +362,8 @@ export function TownInterior(props: Props) {
 
   const press = (key: string, on: boolean) => { if (on) { keys.current.add(key); setSlip(null); } else keys.current.delete(key); };
   const restOpen = !!view.rest?.open;
-  const spotState = (item: Extract<Item, { kind: "spot" }>) => item.desk && commissionHere ? "commission" : item.rest && restOpen ? "rest" : item.targets.some(t => !t.found && !absent(t)) ? "open" : item.targets.some(t => !t.found) ? "waiting" : item.targets.length ? "done" : "idle";
-  const verb = (item: Item) => item.kind === "door" ? "出门" : item.kind === "person" ? (c?.interviewableIds?.includes(item.person.npcId) && !view.finale?.visible ? "问案" : "交谈") : spotState(item) === "commission" ? "领取调查手记" : spotState(item) === "rest" ? (props.resting ? "入睡中……" : "订房过夜") : spotState(item) === "open" ? "核对" : spotState(item) === "waiting" ? `需${item.targets.find(t => !t.found && absent(t))?.needsPresent?.name}在场` : "查看";
+  const spotState = (item: Extract<Item, { kind: "spot" }>) => item.desk && commissionHere ? "commission" : item.rest && restOpen ? "rest" : item.targets.some(available) ? "open" : item.targets.some(t => !t.found && held(t)) ? "waiting" : item.targets.some(t => !t.found && lost(t)) ? "lost" : item.targets.length ? "done" : "idle";
+  const verb = (item: Item) => item.kind === "door" ? "出门" : item.kind === "person" ? (c?.interviewableIds?.includes(item.person.npcId) && !view.finale?.visible ? "问案" : "交谈") : spotState(item) === "commission" ? "领取调查手记" : spotState(item) === "rest" ? (props.resting ? "入睡中……" : "订房过夜") : spotState(item) === "open" ? "核对" : spotState(item) === "waiting" ? (item.targets.find(t => !t.found && absent(t)) ? `需${item.targets.find(t => !t.found && absent(t))?.needsPresent?.name}在场` : "等雾散") : spotState(item) === "lost" ? "痕迹已被雨冲掉" : "查看";
 
   return <div className={styles.interior} aria-label={`${room.title}室内`}>
     <div ref={host} className={styles.interiorCanvas} />
@@ -367,7 +373,7 @@ export function TownInterior(props: Props) {
         const anchor = item.kind === "person" ? `${item.at[0]},2.2,${item.at[1]}` : item.kind === "door" ? `${item.at[0]},.4,${item.at[1]}` : `${item.at[0]},1.7,${item.at[1] - .9}`;
         if (item.kind === "spot" && state === "idle" && near?.id !== item.id) return null;
         return <div key={item.id} data-anchor={anchor} data-spot={item.kind === "spot" ? item.spotId : undefined} className={styles.interiorTag} data-state={state} data-near={near?.id === item.id}>
-          {item.kind === "spot" && state === "open" ? <i>◆</i> : item.kind === "spot" && state === "done" ? <i>✓</i> : item.kind === "spot" && state === "commission" ? <i>!</i> : item.kind === "spot" && state === "waiting" ? <i>…</i> : item.kind === "spot" && state === "rest" ? <i>☾</i> : null}
+          {item.kind === "spot" && state === "open" ? <i>◆</i> : item.kind === "spot" && state === "done" ? <i>✓</i> : item.kind === "spot" && state === "commission" ? <i>!</i> : item.kind === "spot" && state === "waiting" ? <i>…</i> : item.kind === "spot" && state === "lost" ? <i>✕</i> : item.kind === "spot" && state === "rest" ? <i>☾</i> : null}
           <span>{item.name}</span>
         </div>;
       })}
