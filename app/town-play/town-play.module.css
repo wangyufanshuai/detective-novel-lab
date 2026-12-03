@@ -279,7 +279,7 @@
 .trackerFoot kbd { margin-left: 4px; }
 .leadBadge { margin-left: auto; min-width: 18px; height: 18px; display: inline-grid; place-items: center; padding: 0 4px; border-radius: 9px; background: var(--tp-brass); color: var(--tp-paper-glow); font-size: 10px; font-weight: 600; }
 .town[data-panel='person'] .tracker, .town[data-view='overview'] .tracker { display: none; }
-@media (max-width: 720px) { .tracker { right: 12px; top: 154px; width: 200px; }.trackerHead { padding: 8px 10px; }.trackerHead strong { font-size: 12px; }.trackerBody { padding: 8px 10px 10px; font-size: 11px; } }
+@media (max-width: 720px) { .tracker { right: 12px; top: 154px; width: 200px; max-height: calc(100dvh - 444px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; }.trackerFoot { flex-wrap: wrap; row-gap: 4px; }.trackerFoot > * { white-space: nowrap; }.trackerHead { padding: 8px 10px; }.trackerHead strong { font-size: 12px; }.trackerBody { padding: 8px 10px 10px; font-size: 11px; } }
 @media (max-height: 560px) and (min-width: 600px) { .tracker { top: 84px; transform: scale(.85); transform-origin: top right; } }
 
 /* Case board: full-screen corkboard. Strings join people and the evidence shown to them. */
