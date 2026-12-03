@@ -45,6 +45,8 @@ async function reloadTown(page: Page) {
 }
 
 const dialog = (page: Page) => page.locator("dialog[open]");
+// seed-case is a dev/test entry; a production build refuses it, so seeded tests skip there.
+const prodBuild = !!process.env.E2E_PROD;
 
 test.describe("town-play", () => {
   test.describe.configure({ timeout: 240_000 });
@@ -371,6 +373,7 @@ test.describe("town-play", () => {
   });
 
   test("case three: a search waits for its keeper, and a thin verdict is told what is missing", async ({ page, isMobile }) => {
+    test.skip(prodBuild, "seed-case is not served by production builds");
     test.skip(isMobile, "one viewport covers the room list and the verdict form");
     test.setTimeout(360_000);
     await openTown(page);
@@ -422,6 +425,7 @@ test.describe("town-play", () => {
   });
 
   test("case six: rain washes a station trace away for good, and the room says so", async ({ page, isMobile }) => {
+    test.skip(prodBuild, "seed-case is not served by production builds");
     test.skip(isMobile, "one viewport covers the room list");
     test.setTimeout(300_000);
     await openTown(page);
@@ -457,6 +461,7 @@ test.describe("town-play", () => {
   });
 
   test("a walk across the deadline opens the closing page, and the town stays usable", async ({ page, isMobile }) => {
+    test.skip(prodBuild, "seed-case is not served by production builds");
     test.skip(isMobile, "The taps are measured for the desktop camera.");
     test.setTimeout(420_000);
     await openTown(page, "/town-play?diagnostics=1");
