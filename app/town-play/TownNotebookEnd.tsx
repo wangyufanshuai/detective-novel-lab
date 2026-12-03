@@ -42,7 +42,7 @@ export function TownNotebookEnd({ series, closedCases, finale, busy, onJournal, 
       <p className={styles.quiet}>{all ? "河湾的每一宗委托都有了交代。你可以继续在镇上走走，或者翻开新的一本。" : `三天的日程到此为止。已结 ${filed} 宗，余下 ${series.cases.length - filed} 宗留在了河湾。`}</p>
       <dl className={styles.endTotals}>
         <div><dt>已结</dt><dd>{filed}<small> / {series.cases.length}</small></dd></div>
-        <div><dt>物证</dt><dd>{sum(c => c.clues)}<small> / {sum(c => c.totalClues)}</small></dd></div>
+        <div><dt>已结案物证</dt><dd>{sum(c => c.clues)}<small> / {sum(c => c.totalClues)}</small></dd></div>
         <div><dt>证词</dt><dd>{sum(c => c.testimony)}</dd></div>
         <div><dt>识破</dt><dd>{sum(c => c.corrections)}</dd></div>
       </dl>

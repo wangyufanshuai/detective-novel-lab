@@ -515,6 +515,8 @@ test.describe("town-play", () => {
     }
     await expect(finale).toBeVisible({ timeout: 60_000 });
     await expect(finale).toContainText("第 4 天 08:00");
+    // The evidence total counts filed cases only, and says so.
+    await expect(finale.locator("dt", { hasText: "已结案物证" })).toBeVisible();
     await expect(page.locator("main[data-world-state='ready']")).toBeVisible();
     // The walk is cut off at 08:00: the save keeps the square, and the station does not count as visited.
     const ended = await page.evaluate(async () => (await fetch("/api/v1/town-play").then(r => r.json())).data.view) as Clock;
