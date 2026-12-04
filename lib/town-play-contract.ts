@@ -68,6 +68,7 @@ export type TownCaseAction = { kind: "case-open" } | { kind: "case-search"; targ
   { kind: "case-submit"; theory: PlayerTheory };
 export type TownPlayAction = { kind: "arrive"; sceneId: string } | { kind: "wait"; minutes: 15 | 30 | 60 } | { kind: "work-enable" } | { kind:"life-enable" } | {kind:"life-mode";mode:"rules"|"offline-agent"} | { kind: "work-step" } | { kind: "work-interrupt"; npcId: string } | { kind: "rest" } | TownCaseAction;
 
+
 /** Public transport only. The private world, schedules and identity secret must
  * never be attached to this response as extra convenience fields. */
 export type TownPlayView = ReturnType<typeof townExplorationPlayerView> & {
@@ -84,9 +85,11 @@ export type TownPlayView = ReturnType<typeof townExplorationPlayerView> & {
   rest?: TownRestView | null;
   residentLife?: { schema:"town-resident-life.v1"; elapsedMinutes:number; remainingMinutes:number; plannerMode:"rules"|"offline-agent"; proposalCount:number; modelCalls:0|null; modelAttemptsReserved:number };
 };
-export type TownPlayCommand = {
+type TownPlayCommandVersion = {
   actionId: string;
   expectedSessionRevision: number;
   expectedWorldRevision: number;
-} & TownPlayAction;
+};
+export type TownPlayCommand = TownPlayCommandVersion & TownPlayAction;
+export type TownTestAdvanceClock = TownPlayCommandVersion & { kind: "test-advance-clock"; to: { day: number; time: string } };
 export type TownPlayResult = { view: TownPlayView; replayed: boolean; motion?: TownObservedMotion };

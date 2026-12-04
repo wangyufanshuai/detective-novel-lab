@@ -149,8 +149,30 @@ try {
   assert.equal((await historicalTick.POST(new Request(`${origin}/api/worlds/${townId}/tick`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), { params: Promise.resolve({ worldId: townId }) })).status, 404);
   assert.deepEqual((await read(cookie)).body.data.view, view);
   check("legacy-world-query-and-tick-cannot-bypass-owned-session");
+
+  process.env.NODE_ENV = "test";
+  const clock = {
+    kind: "test-advance-clock", actionId: "clock-owned-notebook", to: { day: 1, time: view.time },
+    expectedSessionRevision: secondView.revision, expectedWorldRevision: secondView.worldRevision,
+  };
+  assert.equal((await send(clock)).status, 401);
+  const advanced = await send(clock, secondCookie);
+  assert.equal(advanced.status, 200);
+  assert.deepEqual([advanced.body.data.view.sceneId, advanced.body.data.view.time], [secondView.sceneId, view.time]);
+  withPrivateWorldAccess(secondView.worldId, () => {
+    const advancedWorld = repo.getWorld(secondView.worldId);
+    for (const npc of advancedWorld.npcs) {
+      assert.equal(advancedWorld.persistentRuntime.agentStates.find(agent => agent.npcId === npc.id).locationId, npc.schedule["12:00"]);
+    }
+    assert(repo.getEvents(secondView.worldId).some(event => event.tags.includes("daily_routine")));
+  });
+  assert.equal((await send(clock, secondCookie)).body.data.replayed, true);
+  assert.deepEqual((await read(cookie)).body.data.view, view);
+  check("test-clock-uses-owned-notebook-and-replays-through-real-route");
   const paths = ["lib/world/town-exploration-store.ts", "lib/world/repository.ts", "lib/world/private-world-access.ts", "app/api/v1/town-play/route.ts", "lib/town-play-contract.ts", "packages/engine/src/town/daily-routine.ts", "packages/engine/src/persistent-town.ts", "packages/engine/src/town-exploration.ts", "packages/engine/src/riverbend-world.ts", "scripts/run-town-play-session-checks.mjs"];
   const receipt = { schema: "riverbend-session-checks.v1", passed: true, checkedAt: new Date().toISOString(), checks, sources: Object.fromEntries(paths.map(p => [p, crypto.createHash("sha256").update(fs.readFileSync(path.join(root, p))).digest("hex")])), scope: "Real Next route functions, SQLite transactions and engine in an isolated database; browser, full case and production deployment remain separate.", finalPublicTime: view.time };
-  fs.writeFileSync(path.join(root, "docs/3d-town/riverbend-v1/session-review.json"), JSON.stringify(receipt, null, 2) + "\n");
+  const review = path.join(root, "docs/3d-town/riverbend-v1/session-review.json");
+  fs.mkdirSync(path.dirname(review), { recursive: true });
+  fs.writeFileSync(review, JSON.stringify(receipt, null, 2) + "\n");
   console.log(JSON.stringify({ passed: true, checks, finalPublicTime: view.time, databaseScope: "isolated test database" }));
 } finally { repository.closeDatabase(); }
