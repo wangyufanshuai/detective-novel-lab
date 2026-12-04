@@ -460,6 +460,27 @@ test.describe("town-play", () => {
     await page.keyboard.press("Escape");
   });
 
+  test("late in the evening the tracker warns that residents stop at 23:00", async ({ page, isMobile }) => {
+    test.skip(prodBuild, "seed-case is not served by production builds");
+    test.skip(isMobile, "one viewport covers the tracker copy");
+    test.setTimeout(300_000);
+    await openTown(page);
+    await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
+    await page.getByRole("button", { name: "开始河湾手记" }).click();
+    await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
+    const seeded = await page.evaluate(async () => (await fetch("/api/v1/town-play", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "seed-case", caseOrdinal: 7 }) })).json());
+    expect(seeded.ok).toBe(true);
+    let view = seeded.data.view as View;
+    while (view.time < "21:00") view = await act(page, { kind: "wait", minutes: 60 });
+    while (view.time < "21:30") view = await act(page, { kind: "wait", minutes: 15 });
+    expect(view.time).toBe("21:30");
+    await reloadTown(page);
+    const tracker = page.getByLabel("案件进度");
+    const fold = tracker.locator("button[aria-expanded]").first();
+    if (await fold.getAttribute("aria-expanded") === "false") await fold.click();
+    await expect(tracker).toContainText("居民 23:00 歇下，还有 90 分钟；之后要等明早 08:00");
+  });
+
   test("a walk across the deadline opens the closing page, and the town stays usable", async ({ page, isMobile }) => {
     test.skip(prodBuild, "seed-case is not served by production builds");
     test.skip(isMobile, "The taps are measured for the desktop camera.");

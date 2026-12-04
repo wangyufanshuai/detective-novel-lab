@@ -151,6 +151,9 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
   // Only the appointments still worth a walk: witnesses not yet asked, keepers still awaited.
   const duties = c && !c.solved ? (c.casePeople ?? []).filter(p => caseKeeperAwaited(c, p) || (p.kinds.includes("witness") && !c.questionedIds.includes(p.npcId))).slice(0, 4) : [];
   const awaited = (sceneId: string) => c?.casePeople?.find(p => p.headingSceneId === sceneId && caseKeeperAwaited(c, p));
+  // Case residents stop answering at 23:00 and pick up again at 08:00; say so before it happens.
+  const toNight = c && !c.solved && now && now >= "21:30" && now < "23:00" ? 23 * 60 - (Number(now.slice(0, 2)) * 60 + Number(now.slice(3, 5))) : null;
+  const nightNote = toNight === null ? null : `居民 23:00 歇下，还有 ${toNight} 分钟；之后要等明早 08:00`;
   const waitNote = (sceneId: string) => {
     const keeper = awaited(sceneId);
     if (!keeper) return null;
@@ -167,6 +170,7 @@ export function TownCaseTracker({ investigation: active, commission, series, pla
     {open && <div className={styles.trackerBody}>
       <p>{step.hint}</p>
       {warning && <p className={styles.trackerWarn} role="status">{warning}</p>}
+      {nightNote && <p className={styles.trackerWarn} role="status">{nightNote}</p>}
       {leads.length > 0 && <ul>{leads.map(lead => <li key={lead.sceneId}><button onClick={() => onMark(lead.sceneId)} aria-label={`在地图上标记${label(lead.sceneId)}${lead.open ? `，${lead.open} 处待核对` : (lead as { locked?: number }).locked ? "，要先当面问人" : ""}`}><span aria-hidden="true">◇</span>{label(lead.sceneId).replace(/^河湾/, "")}{lead.open > 0 ? <small aria-hidden="true">{lead.open}</small> : (lead as { locked?: number }).locked ? <small aria-hidden="true">?</small> : null}</button>{waitNote(lead.sceneId) && <em className={styles.trackerWait}>{waitNote(lead.sceneId)}</em>}</li>)}</ul>}
       {duties.length > 0 && <ol className={styles.trackerPeople} aria-label="案件相关人">{duties.map(p => <li key={p.npcId} data-present={p.present}><strong>{p.name}</strong><span>{casePersonWhere(p, label, now) ?? p.role}</span></li>)}</ol>}
       {c && <div className={styles.trackerFoot}><span>证词 {c.questionedIds.length} · 更正 {c.conversations.filter(line => line.corrected).length}</span><span><button className={styles.textButton} onClick={onOpenBoard}>看板 <kbd>B</kbd></button><button className={styles.textButton} onClick={onOpenBook}>案件本 <kbd>K</kbd></button></span></div>}
