@@ -484,7 +484,7 @@ test.describe("town-play", () => {
   test("a walk across the deadline opens the closing page, and the town stays usable", async ({ page, isMobile }) => {
     test.skip(prodBuild, "seed-case is not served by production builds");
     test.skip(isMobile, "The taps are measured for the desktop camera.");
-    test.setTimeout(420_000);
+    test.setTimeout(600_000); // hourly waits to day 4; about 7 min on an idle machine
     await openTown(page, "/town-play?diagnostics=1");
     await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
     await page.getByRole("button", { name: "开始河湾手记" }).click();
