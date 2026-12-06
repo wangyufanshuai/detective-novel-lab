@@ -328,8 +328,9 @@ test.describe("town-play", () => {
   });
 
   test("series deadline: final night, unfinished cases and reopening the recap", async ({ page }) => {
-    // Plays out three in-game days through the API; the save grows with each hour.
-    test.setTimeout(600_000);
+    // Plays out three in-game days through the API. Dev and test builds jump there with the test clock;
+    // a production build has no test clock, so it still waits the days out hour by hour.
+    test.setTimeout(prodBuild ? 600_000 : 240_000);
     await startNotebook(page);
     await act(page, { kind: "arrive", sceneId: "books" });
     await act(page, { kind: "case-open" });
@@ -341,10 +342,12 @@ test.describe("town-play", () => {
     } });
     expect(attempted.investigation?.solved).toBe(false);
     let view = await act(page, { kind: "arrive", sceneId: "inn" });
-    for (let night = 0; night < 3; night++) {
+    if (!prodBuild) view = await act(page, { kind: "test-advance-clock", to: { day: 3, time: "17:00" } });
+    else for (let night = 0; night < 3; night++) {
       while (view.time < "17:00") view = await act(page, { kind: "wait", minutes: 60 });
       if (night < 2) view = await act(page, { kind: "rest" });
     }
+    expect(view.time >= "17:00").toBe(true);
     await reloadTown(page);
     const finale = page.getByRole("dialog", { name: "这本手记合上了。" });
     await expect(finale).toHaveCount(0);
@@ -463,16 +466,14 @@ test.describe("town-play", () => {
   test("late in the evening the tracker warns that residents stop at 23:00", async ({ page, isMobile }) => {
     test.skip(prodBuild, "seed-case is not served by production builds");
     test.skip(isMobile, "one viewport covers the tracker copy");
-    test.setTimeout(300_000);
     await openTown(page);
     await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
     await page.getByRole("button", { name: "开始河湾手记" }).click();
     await expect(page.locator("main[data-world-state='ready']")).toBeVisible({ timeout: 30_000 });
     const seeded = await page.evaluate(async () => (await fetch("/api/v1/town-play", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "seed-case", caseOrdinal: 7 }) })).json());
     expect(seeded.ok).toBe(true);
-    let view = seeded.data.view as View;
-    while (view.time < "21:00") view = await act(page, { kind: "wait", minutes: 60 });
-    while (view.time < "21:30") view = await act(page, { kind: "wait", minutes: 15 });
+    const day = (seeded.data.view as View & { day: number }).day;
+    const view = await act(page, { kind: "test-advance-clock", to: { day, time: "21:30" } });
     expect(view.time).toBe("21:30");
     await reloadTown(page);
     const tracker = page.getByLabel("案件进度");
@@ -484,7 +485,9 @@ test.describe("town-play", () => {
   test("a walk across the deadline opens the closing page, and the town stays usable", async ({ page, isMobile }) => {
     test.skip(prodBuild, "seed-case is not served by production builds");
     test.skip(isMobile, "The taps are measured for the desktop camera.");
-    test.setTimeout(600_000); // hourly waits to day 4; about 7 min on an idle machine
+    // The test clock simulates about 2.7 days of residents to reach day 4 (about 2.5 minutes under a full-suite load),
+    // and the 3D taps across the square take nearly two minutes more.
+    test.setTimeout(600_000);
     await openTown(page, "/town-play?diagnostics=1");
     await page.getByLabel("第一次来，陪我走完第一宗（新手引导）").uncheck();
     await page.getByRole("button", { name: "开始河湾手记" }).click();
@@ -492,16 +495,10 @@ test.describe("town-play", () => {
     const seeded = await page.evaluate(async () => (await fetch("/api/v1/town-play", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "seed-case", caseOrdinal: 10 }) })).json());
     expect(seeded.ok).toBe(true);
     type Clock = View & { day: number; sceneId: string; finale?: { visible: boolean } };
-    let view = await act(page, { kind: "wait", minutes: 60 }) as Clock;
-    while (view.day < 4 || view.time < "06:00") view = await act(page, { kind: "wait", minutes: 60 }) as Clock;
+    let view = seeded.data.view as Clock;
     if (view.sceneId !== "town-square") view = await act(page, { kind: "arrive", sceneId: "town-square" }) as Clock;
     // Every walk is a multiple of five minutes; the square to the station takes ten, so from 07:55 it runs past 08:00.
-    // Close the gap with quarter-hour waits and five-minute hops to the bookshop and back.
-    const left = () => 7 * 60 + 55 - (Number(view.time.slice(0, 2)) * 60 + Number(view.time.slice(3)));
-    while (left() > 0) {
-      if (left() % 15 === 0) view = await act(page, { kind: "wait", minutes: 15 }) as Clock;
-      else for (const sceneId of ["books", "town-square"]) view = await act(page, { kind: "arrive", sceneId }) as Clock;
-    }
+    view = await act(page, { kind: "test-advance-clock", to: { day: 4, time: "07:55" } }) as Clock;
     expect([view.day, view.time, view.sceneId]).toEqual([4, "07:55", "town-square"]);
 
     await reloadTown(page);
