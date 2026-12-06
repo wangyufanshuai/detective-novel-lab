@@ -3,11 +3,19 @@ import type Database from "better-sqlite3";
 
 const scope = new AsyncLocalStorage<string>();
 const registeredDatabases = new WeakSet<Database.Database>();
+const controlDatabases = new WeakSet<Database.Database>();
 
 export function hasPrivateWorldRegistry(db: Database.Database) {
   if (registeredDatabases.has(db)) return true;
   const exists = !!db.prepare("select 1 from sqlite_master where type = 'table' and name = 'town_exploration_sessions'").get();
   if (exists) registeredDatabases.add(db);
+  return exists;
+}
+
+export function hasPrivateControlRegistry(db: Database.Database) {
+  if (controlDatabases.has(db)) return true;
+  const exists = !!db.prepare("select 1 from sqlite_master where type = 'table' and name = 'town_control_sessions'").get();
+  if (exists) controlDatabases.add(db);
   return exists;
 }
 
@@ -19,8 +27,9 @@ export function withPrivateWorldAccess<T>(worldId: string, action: () => T): T {
 }
 
 export function canAccessWorld(db: Database.Database, worldId: string) {
-  if (scope.getStore() === worldId || !hasPrivateWorldRegistry(db)) return true;
-  return !db.prepare("select 1 from town_exploration_sessions where world_id = ?").get(worldId);
+  if (scope.getStore() === worldId) return true;
+  if (hasPrivateControlRegistry(db) && db.prepare("select 1 from town_control_sessions where world_id = ?").get(worldId)) return false;
+  return !hasPrivateWorldRegistry(db) || !db.prepare("select 1 from town_exploration_sessions where world_id = ?").get(worldId);
 }
 
 export function assertWorldWrite(db: Database.Database, worldId: string) {
