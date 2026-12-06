@@ -34,7 +34,8 @@ const setPath = (state: M2aWorldState, path: string, value: unknown, deltas: M2a
 };
 const eventClock = (state: M2aWorldState) => ({ day: state.currentDay, time: state.currentTime });
 function witnesses(state: M2aWorldState, actorId: string, locationId: string) {
-  return state.world.npcs.filter(npc => npc.id !== actorId && state.world.locations.some(place => place.id === locationId) && state.world.npcs.some(item => item.id === npc.id)).filter(npc => state.world.persistentRuntime?.agentStates?.some((agent: { npcId: string; locationId: string }) => agent.npcId === npc.id && agent.locationId === locationId)).map(npc => npc.id);
+  const runtime = (state.world as WorldState & { persistentRuntime?: { agentStates?: Array<{ npcId: string; locationId: string }> } }).persistentRuntime;
+  return state.world.npcs.filter(npc => npc.id !== actorId && state.world.locations.some(place => place.id === locationId) && runtime?.agentStates?.some(agent => agent.npcId === npc.id && agent.locationId === locationId)).map(npc => npc.id);
 }
 function makeEvent(state: M2aWorldState, input: M2aActionInput, summary: string, locationId: string, deltas: M2aDelta[], refusal?: M2aActionEvent["refusal"]): M2aActionEvent {
   const eventId = `m2a-${state.world.id}-${input.actionId}`;
@@ -56,7 +57,7 @@ function simpleAction(id: M2aActionId, group: M2aActionGroup, label: string, sou
 }
 
 const definitions: M2aActionDefinition[] = [
-  simpleAction("move", "daily", "前往新的地点", ["known-locations"], (state, input, place, deltas) => { const agent = state.world.persistentRuntime?.agentStates?.find((item: { npcId: string }) => item.npcId === input.actorId) as { locationId: string } | undefined; if (agent) { deltas.push({ path: `agentStates.${input.actorId}.locationId`, before: agent.locationId, after: place }); agent.locationId = place; } }),
+  simpleAction("move", "daily", "前往新的地点", ["known-locations"], (state, input, place, deltas) => { const runtime = (state.world as WorldState & { persistentRuntime?: { agentStates?: Array<{ npcId: string; locationId: string }> } }).persistentRuntime; const agent = runtime?.agentStates?.find(item => item.npcId === input.actorId); if (agent) { deltas.push({ path: `agentStates.${input.actorId}.locationId`, before: agent.locationId, after: place }); agent.locationId = place; } }),
   simpleAction("work", "daily", "开始工作", ["scheduled-location"], (state, input, place, deltas) => { const before = state.money[input.actorId] || 0; state.money[input.actorId] = before + 100; deltas.push({ path: `money.${input.actorId}`, before, after: state.money[input.actorId], amount: 100 }); }),
   simpleAction("rest", "daily", "休息", ["home-or-current-location"], (state, input, _place, deltas) => { setPath(state, `needs.${input.actorId}.energy`, clamp((state.needs[input.actorId]?.energy ?? 50) + 12, 0, 100), deltas); }),
   simpleAction("sleep", "daily", "睡觉", ["home"], (state, input, _place, deltas) => { setPath(state, `needs.${input.actorId}.energy`, 90, deltas); }),
