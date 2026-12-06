@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { controlCookieName, credentialsFromCookie, ControlRoomError, requireControlActionId, startControl, withControlSession } from "@/lib/world/control-room-store";
 import { projectControl, projectControlDossier } from "@/lib/world/control-room-projection";
+import { advanceControl, parseAdvance } from "@/lib/world/control-room-advance";
 
 export const runtime = "nodejs";
 const endpoint = "/api/v1/town-play/control";
@@ -69,6 +70,10 @@ export async function POST(request: NextRequest) {
         httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "strict", path: endpoint, maxAge: 365 * 86400,
       });
       return response;
+    }
+    if (body.command === "advance") {
+      const advanced = advanceControl(requireSession(request), parseAdvance(actionId, body));
+      return json({ ok: true, data: advanced.data }, 200, advanced.replayed);
     }
     throw new ControlRoomError("BAD_COMMAND", "未知的控制室动作。", 400);
   } catch (error) { return failure(error); }

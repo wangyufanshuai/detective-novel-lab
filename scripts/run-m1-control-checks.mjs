@@ -45,6 +45,26 @@ try {
   assert.ok(dossier.data.memories.every(memory => memory.time !== "07:18" && memory.time !== "07:35" && !memory.summary.includes("R17")));
   assert.equal((await send(undefined, { query: "?dossier=not-a-resident" })).status, 404);
   console.log("PASS observer dossier shows the resident's own clock");
+  const advance = { command: "advance", actionId: "advance-1", minutes: 240, expectedWorldRevision: 0, expectedSessionRevision: 0 };
+  const t0 = performance.now();
+  const moved = await send(advance);
+  const elapsed = performance.now() - t0;
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.clock.time, "12:00");
+  assert.equal(moved.data.clock.tick, 48);
+  assert.equal(moved.data.worldRevision, 1);
+  assert.equal(moved.data.sessionRevision, 1);
+  assert.ok(moved.data.events.length > 0);
+  assert.ok(moved.data.events.every(event => !JSON.stringify(event).includes("riverbend-authored-history")));
+  assert.ok(elapsed < 2000, `240 simulated minutes took ${elapsed.toFixed(1)} ms`);
+  const replay = await send(advance);
+  assert.equal(replay.response.headers.get("x-idempotent-replay"), "true");
+  assert.deepEqual(replay.data, moved.data);
+  assert.equal((await send({ ...advance, minutes: 60 })).error?.code, "ACTION_REUSED");
+  assert.equal((await send({ ...advance, actionId: "start-over" })).error?.code, "STATE_CHANGED");
+  assert.equal((await send({ ...advance, actionId: "begin" })).error?.code, "ACTION_REUSED");
+  assert.equal((await send()).data.clock.tick, 48);
+  console.log("PASS 240-minute advance, CAS and receipt replay (" + elapsed.toFixed(1) + " ms)");
 } finally {
   closeDatabase();
   removeDatabaseFiles(database.dbPath);

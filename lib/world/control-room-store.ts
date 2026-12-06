@@ -79,6 +79,17 @@ export function saveControlReceipt({ db, row }: ControlSession, actionId: string
     .run(row.id, actionId, fingerprint, JSON.stringify(result));
 }
 
+export function controlRevisionConflict() {
+  return new ControlRoomError("STATE_CHANGED", "河湾已更新，请刷新后重试。");
+}
+
+export function incrementControlRevision({ db, row }: ControlSession) {
+  const result = db.prepare("update town_control_sessions set revision = revision + 1 where id = ? and revision = ?")
+    .run(row.id, row.revision);
+  if (result.changes !== 1) throw controlRevisionConflict();
+  row.revision++;
+}
+
 function authoredHistory(worldId: string): WorldEvent[] {
   return RIVERBEND_CASES.flatMap(pack => pack.history.map(event => ({
     id: [worldId, pack.key, "history", event.key].join("-"), worldId, day: casePackDay(pack), time: event.time,
