@@ -56,13 +56,15 @@ export function publicRelations(world: ControlWorld, residentId: string) {
 
 type Memory = { id: string; day: number; time: string; placeId: string | null; summary: string; confidence: number };
 export function controlMemories(world: ControlWorld, residentId: string): Memory[] {
+  const residentSecret = world.npcs.find(npc => npc.id === residentId)?.secret || "";
+  const safeText = (text: string) => residentSecret && text.includes(residentSecret) ? "我不愿把这部分私人经历公开。" : text;
   const authored = readyStatements(world, residentId).flatMap(({ key, text, day }): Memory[] => {
     if (key === "seventh-minute" && residentId === "rb-song-tang") return [
       { id: "memory-first-song-1", day, time: "07:11", placeId: "cafe", summary: "我从咖啡馆看见周砚抱着长纸筒离开书店。钟楼显示七点十一分。", confidence: 0.8 },
       { id: "memory-first-song-2", day, time: "07:28", placeId: "books", summary: "我送咖啡时见展台上是描图纸。钟楼显示七点二十八分。", confidence: 0.8 },
     ];
     // 08:00 is the day the account becomes available, not a corrected event time.
-    return [{ id: "memory-account-" + key, day, time: "08:00", placeId: null, summary: text, confidence: 0.7 }];
+    return [{ id: "memory-account-" + key, day, time: "08:00", placeId: null, summary: safeText(text), confidence: 0.7 }];
   });
   const owned = world.memories.filter(memory => memory.npcId === residentId).slice(-40);
   const events = new Map(worldRepository.getEventsById(world.id, owned.map(memory => memory.eventId)).map(event => [event.id, event]));

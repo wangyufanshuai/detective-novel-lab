@@ -45,6 +45,12 @@ try {
   assert.ok(dossier.data.memories.some(memory => memory.time === "07:11" && memory.summary.includes("周砚")));
   assert.ok(dossier.data.memories.every(memory => memory.time !== "07:18" && memory.time !== "07:35" && !memory.summary.includes("R17")));
   assert.equal((await send(undefined, { query: "?dossier=not-a-resident" })).status, 404);
+  const worldRow = getDb().prepare("select world_id from town_control_sessions").get();
+  const privateWorld = JSON.parse(getDb().prepare("select data from worlds where id = ?").get(worldRow.world_id).data);
+  for (const resident of privateWorld.npcs) {
+    const residentDossier = await send(undefined, { query: `?dossier=${resident.id}` });
+    assert.equal(JSON.stringify(residentDossier.data).includes(resident.secret), false, `${resident.id} secret is absent from public dossier`);
+  }
   console.log("PASS observer dossier shows the resident's own clock");
   const advance = { command: "advance", actionId: "advance-1", minutes: 240, expectedWorldRevision: 0, expectedSessionRevision: 0 };
   const t0 = performance.now();
