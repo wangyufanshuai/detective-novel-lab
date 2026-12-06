@@ -39,6 +39,12 @@ try {
   assert.equal(worldRepository.getWorld(worldId), null);
   assert.deepEqual(worldRepository.getEvents(worldId), []);
   console.log("PASS observer session, private world, origin and body limit");
+  const dossier = await send(undefined, { query: "?dossier=rb-song-tang" });
+  assert.equal(dossier.data.schema, "control-dossier.v1");
+  assert.ok(dossier.data.memories.some(memory => memory.time === "07:11" && memory.summary.includes("周砚")));
+  assert.ok(dossier.data.memories.every(memory => memory.time !== "07:18" && memory.time !== "07:35" && !memory.summary.includes("R17")));
+  assert.equal((await send(undefined, { query: "?dossier=not-a-resident" })).status, 404);
+  console.log("PASS observer dossier shows the resident's own clock");
 } finally {
   closeDatabase();
   removeDatabaseFiles(database.dbPath);

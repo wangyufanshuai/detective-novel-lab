@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { controlCookieName, credentialsFromCookie, ControlRoomError, requireControlActionId, startControl, withControlSession } from "@/lib/world/control-room-store";
-import { projectControl } from "@/lib/world/control-room-projection";
+import { projectControl, projectControlDossier } from "@/lib/world/control-room-projection";
 
 export const runtime = "nodejs";
 const endpoint = "/api/v1/town-play/control";
@@ -52,7 +52,9 @@ function requireSession(request: NextRequest) {
 }
 export async function GET(request: NextRequest) {
   try {
-    return json({ ok: true, data: withControlSession(requireSession(request), projectControl) });
+    const residentId = request.nextUrl.searchParams.get("dossier");
+    return json({ ok: true, data: withControlSession(requireSession(request), owned =>
+      residentId === null ? projectControl(owned) : projectControlDossier(owned, residentId)) });
   } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
