@@ -58,7 +58,7 @@ export function advanceControl(credentials: ControlCredentials, command: Advance
     if (!worldRepository.saveWorldBundleIfRuntimeRevision({
       world: nextWorld, events: advanced.events, expectedRevision: command.expectedWorldRevision, compactRiverbend: true,
     })) throw controlRevisionConflict();
-    advanceControlM2a(owned, command.minutes);
+    advanceControlM2a(owned, command.minutes, nextWorld, advanced.events);
     incrementControlRevision(owned);
     const data = projectControl({ ...owned, world: nextWorld });
     saveControlReceipt(owned, command.actionId, fingerprint, data);

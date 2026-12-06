@@ -33,7 +33,7 @@
 
 - `GET /api/v1/town-play/control?causal=<eventId>` 返回 `control-causal-chain.v1`，包含公开事件、行动决定、当时需求、钱、欠债和在场居民。
 - `GET /api/v1/town-play/control/replay` 在开发/测试环境返回 `m2a-replay.v1`，生产环境返回 404。导出包含种子、公开居民和地点、公开初始状态与事件账本，不包含秘密、案件 truth、秘密关系或内部账本。
-- M1 的 advance 每推进一次会同步推进同样分钟数的 M2-a 状态账本。M2-a 状态独立保存在控制会话的 `town_control_m2a_state` 表中。
+- M1 的 advance 每推进一次会同步推进同样分钟数的 M2-a 状态账本。M2-a 状态独立保存在控制会话的 `town_control_m2a_state` 表中。控制室推进会把 persistent-town 本次产生的实际 `work_completed`、`life_completed` 和道路到达事件同步为 M2-a action settlement，纯函数三日模拟用于无存档回放和 invariant 检查。
 
 ## 验收
 

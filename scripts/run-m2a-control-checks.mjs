@@ -26,6 +26,7 @@ try {
   const advanced = await send({ command: "advance", actionId: "m2a-advance", minutes: 240, expectedWorldRevision: 0, expectedSessionRevision: 0 });
   assert.equal(advanced.response.status, 200);
   assert.ok(advanced.data.data.m2a.events.length > 0);
+  assert.ok(advanced.data.data.m2a.events.some(event => event.params?.sourceEventId), JSON.stringify(advanced.data.data.m2a.events.slice(0, 3)));
   assert.ok(advanced.data.data.events.some(event => event.changesWorld === true));
   const dossier = await send(undefined, "?dossier=rb-bai-lu");
   assert.ok(dossier.data.data.m2a);

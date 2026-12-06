@@ -1,5 +1,6 @@
 import type { ControlSession } from "./control-room-store";
-import { initializeM2aWorld, advanceM2aMinutes, type M2aWorldState } from "@/packages/engine/src/town/action-ledger";
+import { initializeM2aWorld, advanceM2aMinutes, syncM2aFromWorld, type M2aWorldState } from "@/packages/engine/src/town/action-ledger";
+import type { WorldEvent, WorldState } from "@/packages/engine/src/world-types";
 
 let initialized = new WeakSet<object>();
 function ensureTable(owned: ControlSession) {
@@ -19,9 +20,10 @@ export function writeControlM2a(owned: ControlSession, state: M2aWorldState) {
   ensureTable(owned);
   owned.db.prepare("insert into town_control_m2a_state (session_id, data, updated_at) values (?, ?, ?) on conflict(session_id) do update set data = excluded.data, updated_at = excluded.updated_at").run(owned.row.id, JSON.stringify(state), new Date().toISOString());
 }
-export function advanceControlM2a(owned: ControlSession, minutes: 15 | 60 | 240) {
+export function advanceControlM2a(owned: ControlSession, minutes: 15 | 60 | 240, world?: WorldState, events: readonly WorldEvent[] = []) {
   const state = readControlM2a(owned);
-  const next = advanceM2aMinutes(state, minutes);
+  const runtime = (world as WorldState & { persistentRuntime?: { currentDay: number; currentTime: string } }).persistentRuntime;
+  const next = world ? syncM2aFromWorld(state, world, events, runtime?.currentDay ?? state.currentDay, runtime?.currentTime ?? state.currentTime) : advanceM2aMinutes(state, minutes);
   writeControlM2a(owned, next);
   return next;
 }
@@ -29,7 +31,7 @@ export function projectControlM2a(owned: ControlSession) {
   const state = readControlM2a(owned);
   const recent = state.actionLedger.slice(-80).reverse().map(event => ({
     id: event.id, day: event.day, time: event.time, placeId: event.locationId, actorIds: event.actorIds,
-    summary: event.publicSummary, changesWorld: event.changesWorld, decisionId: event.decisionId, ...(event.refusal ? { refusal: event.refusal } : {})
+    summary: event.publicSummary, params: event.params, changesWorld: event.changesWorld, decisionId: event.decisionId, ...(event.refusal ? { refusal: event.refusal } : {})
   }));
   return {
     items: state.items.map(item => ({ id: item.id, kind: item.kind, label: item.label, ownerId: item.ownerId, holderId: item.holderId, locationId: item.locationId })),
