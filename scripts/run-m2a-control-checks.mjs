@@ -39,5 +39,9 @@ try {
   assert.equal(replay.status, 200);
   assert.equal(replayData.data.schema, "m2a-replay.v1");
   assert.ok(!JSON.stringify(replayData).includes("secret"));
+  process.env.NODE_ENV = "production";
+  const productionReplay = await GET_REPLAY(new NextRequest("http://localhost:3187/api/v1/town-play/control/replay", { headers: { Cookie: cookie } }));
+  assert.equal(productionReplay.status, 404);
+  process.env.NODE_ENV = "test";
   console.log("PASS M2-a control projection and synchronized advance");
 } finally { removeDatabaseFiles(database.dbPath); }
