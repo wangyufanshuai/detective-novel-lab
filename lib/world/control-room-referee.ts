@@ -111,10 +111,10 @@ export function judgeControlAnswer(world: ControlWorld, knowledge: Knowledge, an
     }
   }
   for (const resident of world.npcs) {
-    if (clauses(resident.secret).some(fragment => {
-      const key = normalized(fragment);
-      return key.length >= 5 && answerClauses.some(clause => clause.includes(key));
-    })) flag("leakage", "resident-secret:" + resident.id);
+    const secret = normalized(resident.secret);
+    const fragments = clauses(resident.secret).map(normalized).filter(fragment => fragment.length >= 5);
+    for (let index = 0; index + 6 <= secret.length; index += 1) fragments.push(secret.slice(index, index + 6));
+    if (fragments.some(fragment => answerClauses.some(clause => clause.includes(fragment)))) flag("leakage", "resident-secret:" + resident.id);
   }
   const names = new Set(world.npcs.flatMap(resident => [resident.name, resident.role]));
   const places = new Set(world.locations.map(location => location.name));
