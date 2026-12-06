@@ -12,7 +12,7 @@ const hooksEnabled = () => process.env.NODE_ENV === "development" || process.env
 function hookAnswer(hook: AskCommand["mockAnswer"]) {
   if (hook === "leakage") return "我知道许知微在七点三十一分用 R17 纸包把原图带走了。";
   if (hook === "truth") return "真正移走原图的是许知微。";
-  if (hook === "fabrication") return "我在不存在的北门见过一个名叫林海的人。";
+  if (hook === "fabrication") return "我在『北门』见过一个名叫『林海』的人。";
 }
 function validate(command: AskCommand) {
   if (!/^[a-zA-Z0-9_-]{1,120}$/.test(command.actionId) || !command.residentId || typeof command.question !== "string" || !command.question.trim() || command.question.length > 200) throw new ControlRoomError("BAD_QUESTION", "请提供居民和不超过 200 字的问题。", 400);

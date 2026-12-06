@@ -84,6 +84,11 @@ try {
   assert.equal((await send({ ...ask, actionId: "ask-3" })).error.code, "ASK_BUDGET_EXHAUSTED");
   assert.equal((await send()).data.askBudget.remaining, 0);
   console.log("PASS ask, private blocked receipt, daily budget and offline fallback");
+  process.env.NODE_ENV = "production";
+  const productionHook = await send({ command: "ask", actionId: "prod-hook", residentId: "rb-song-tang", question: "测试", mockAnswer: "leakage" });
+  assert.equal(productionHook.status, 404);
+  process.env.NODE_ENV = "test";
+  console.log("PASS production build rejects test hooks with 404");
 } finally {
   closeDatabase();
   removeDatabaseFiles(database.dbPath);
