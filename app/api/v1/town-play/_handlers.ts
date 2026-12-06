@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { commandTownPlay, commandTownWorkStep, isRiverbendSeedEntryEnabled, readTownPlay, seedTownPlayToCase, startTownPlay, TownPlayError, type TownPlayCredentials, type TownPlayProfile } from "@/lib/world/town-exploration-store";
-import type { TownPlayCommand } from "@/lib/town-play-contract";
+import type { TownPlayCommand, TownTestAdvanceClock } from "@/lib/town-play-contract";
 
 function json(value: unknown, status = 200) {
   return NextResponse.json(value, { status, headers: { "Cache-Control": "private, no-store", "x-runtime-surface": "player" } });
@@ -49,9 +49,12 @@ export function createTownPlayHandlers(profile: TownPlayProfile, cookieName: str
           if (!Number.isInteger(body.caseOrdinal)) throw new TownPlayError("BAD_TEST_CASE", "请提供整数 caseOrdinal。", 400);
           return json({ ok: true, data: seedTownPlayToCase(credentials, body.caseOrdinal as number) });
         }
+        if (body.kind === "test-advance-clock" && (profile !== "riverbend" || !isRiverbendSeedEntryEnabled())) {
+          throw new TownPlayError("TEST_ENTRY_DISABLED", "测试拨钟只在开发和测试环境的河湾手记开放。", 404);
+        }
         if (!credentials) throw new TownPlayError("SESSION_REQUIRED", "请先开始这一段河湾手记。", 401);
         readTownPlay(credentials, profile);
-        const command = body as unknown as TownPlayCommand;
+        const command = body as unknown as TownPlayCommand | TownTestAdvanceClock;
         return json({ ok: true, data: command.kind === "work-step" ? await commandTownWorkStep(credentials, command) : commandTownPlay(credentials, command) });
       } catch (error) { return failure(error); }
     }

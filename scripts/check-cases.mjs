@@ -225,11 +225,11 @@ function playthrough(bundles, attempt) {
       return view;
     };
     const seen = id => view.residents.some(p => p.npcId === id && p.visibility === "observed");
-    const find = (id, prefer) => {
+    const find = (id, prefer, waitReason = prefer ? "keeperWaitMinutes" : "witnessWaitMinutes") => {
       const order = [...new Set([prefer, ...RIVERBEND_VISITABLE_SCENES, "town-square"].filter(Boolean))];
       for (let round = 0; round < 10; round++) {
         for (const sceneId of prefer ? [prefer] : order) { act({ kind: "arrive", sceneId }); if (seen(id)) return; }
-        act({ kind: "wait", minutes: 30 }, prefer ? "keeperWaitMinutes" : "witnessWaitMinutes");
+        act({ kind: "wait", minutes: 30 }, waitReason);
       }
       throw new Error(`游戏里找不到 ${npcName(id)}${prefer ? `（在${placeName(prefer)}等了五个小时）` : ""}`);
     };
@@ -280,7 +280,10 @@ function playthrough(bundles, attempt) {
         if (view.investigation.solved) throw new Error(`指认 ${npcName(wrong)} 也能结案：排除依据不够`);
         for (const [npcId, byClue] of Object.entries(pack.revisions)) {
           step(`询问并核对 ${npcName(npcId)}`);
-          find(npcId);
+          const appointment = pack.key === "same-numbered-luggage"
+            ? view.investigation.casePeople?.find(person => person.npcId === npcId)?.headingSceneId
+            : null;
+          find(npcId, appointment ?? undefined, "witnessWaitMinutes");
           if (!view.investigation.questionedIds.includes(npcId)) act({ kind: "case-question", characterId: npcId });
           for (const n of Object.keys(byClue)) {
             const evidenceId = `${pack.ids.clue}-${String(n).padStart(2, "0")}`;
@@ -316,16 +319,26 @@ function playthrough(bundles, attempt) {
     if (rhythm && rhythmCases.length) {
       const daily = [...new Set(rhythmCases.map(item => item.day))].map(day => {
         const last = rhythmCases.filter(item => item.day === day).at(-1);
-        return { day, endTime: last.endTime, minutesToDutyCutoff: 23 * 60 - minutes(last.endTime.split(" ")[1]),
+        const [endDay, endTime] = last.endTime.split(" ");
+        return { day, endTime: last.endTime, minutesToDutyCutoff: (day - Number(endDay)) * 1440 + 23 * 60 - minutes(endTime),
           deadlineRemainingMinutes: last.deadlineRemainingMinutes };
       });
-      const report = { schema: "riverbend-rhythm-report.v2", generatedAt: new Date().toISOString(), cases: rhythmCases, daily,
+      const seventh = rhythmCases.find(item => item.key === "returned-window");
+      if (seventh) {
+        const [startDay, startTime] = seventh.startTime.split(" ");
+        const remaining = daily.find(item => item.day === 2).minutesToDutyCutoff;
+        if (startDay !== "2" || minutes(startTime) < minutes("16:15") || minutes(startTime) > minutes("16:45") || remaining < 120) {
+          report(bundles.find(({ pack }) => pack.key === seventh.key).pack,
+            `第七宗需在第 2 天 16:15—16:45 领取，结案距 23:00 至少 120 分钟。实测第 ${startDay} 天 ${startTime} 领取，余量 ${remaining} 分钟。`);
+        }
+      }
+      const rhythmReport = { schema: "riverbend-rhythm-report.v2", generatedAt: new Date().toISOString(), cases: rhythmCases, daily,
         anomalies: [
           ...rhythmCases.flatMap(item => item.waits.filter(wait => wait.minutes > 60)
             .map(wait => ({ caseKey: item.key, ...wait }))),
           ...daily.filter(day => day.minutesToDutyCutoff < 120 || day.deadlineRemainingMinutes < 120)
         ] };
-      fs.writeFileSync(path.join(root, "outputs", "riverbend-rhythm-report.json"), JSON.stringify(report, null, 2) + "\n");
+      fs.writeFileSync(path.join(root, "outputs", "riverbend-rhythm-report.json"), JSON.stringify(rhythmReport, null, 2) + "\n");
       console.log(`  节奏报告 ${path.join(root, "outputs", "riverbend-rhythm-report.json")}`);
     }
     // The notebook's end page: per-case figures, and a fresh notebook once every case is filed.

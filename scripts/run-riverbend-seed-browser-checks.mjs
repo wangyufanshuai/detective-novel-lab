@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { chromium, request } from "playwright";
 import { expect } from "@playwright/test";
 import { withReleaseCandidateServer } from "./lib/release-candidate-server.mjs";
 import { createNoirTestLoader } from "./noir-player-test-loader.mjs";
@@ -9,29 +9,46 @@ const { RIVERBEND_CASES } = load("packages/engine/src/riverbend-case.ts");
 const mode = process.argv.includes("--production") ? "start" : "dev";
 const rows = [];
 await withReleaseCandidateServer({ mode, prefix: "riverbend-seed-browser", healthPath: "/town-play" }, async ({ baseUrl }) => {
+  const endpoint = "/api/v1/town-play";
+  if (mode === "start") {
+    const http = await request.newContext({ baseURL: baseUrl, extraHTTPHeaders: { origin: baseUrl } });
+    try {
+      const started = await http.post(endpoint, { data: { kind: "start" } });
+      assert.equal(started.status(), 200);
+      const initial = (await started.json()).data.view;
+      const commands = [
+        { kind: "seed-case", caseOrdinal: 1 },
+        {
+          kind: "test-advance-clock", to: { day: 1, time: "09:00" }, actionId: "production-clock",
+          expectedSessionRevision: initial.revision, expectedWorldRevision: initial.worldRevision,
+        },
+      ];
+      for (const data of commands) {
+        const response = await http.post(endpoint, { data });
+        assert.equal(response.status(), 404);
+        assert.equal((await response.json()).error.code, "TEST_ENTRY_DISABLED");
+      }
+      assert.deepEqual((await (await http.get(endpoint)).json()).data.view, initial);
+      console.log("✓ Production HTTP refuses seed-case and test-advance-clock with a valid notebook cookie");
+    } finally {
+      await http.dispose();
+    }
+    return;
+  }
   const browser = await chromium.launch({
     ...(process.env.TOWN_TEST_BROWSER ? { channel: process.env.TOWN_TEST_BROWSER } : {}),
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
   });
   try {
-    const packs = mode === "dev" ? RIVERBEND_CASES : RIVERBEND_CASES.slice(0, 1);
-    for (const [index, pack] of packs.entries()) {
+    for (const [index, pack] of RIVERBEND_CASES.entries()) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, baseURL: baseUrl });
       try {
-        const endpoint = "/api/v1/town-play";
         const post = data => context.request.post(endpoint, { headers: { origin: baseUrl }, data, timeout: 120_000 });
         const started = await post({ kind: "start" });
         assert.equal(started.status(), 200);
         const initial = (await started.json()).data.view;
         const seeded = await post({ kind: "seed-case", caseOrdinal: index + 1 });
         const body = await seeded.json();
-        if (mode === "start") {
-          assert.equal(seeded.status(), 404);
-          assert.equal(body.error.code, "TEST_ENTRY_DISABLED");
-          assert.deepEqual((await (await context.request.get(endpoint)).json()).data.view, initial);
-          console.log("✓ Production HTTP refuses seed-case with a valid notebook cookie");
-          continue;
-        }
         assert.equal(seeded.status(), 200, JSON.stringify(body.error));
         const save = body.data.view;
         assert.equal(save.worldId, initial.worldId);
