@@ -1,0 +1,130 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/*
+ * /town-play/control (M1 control room). Until Codex's M1 backend lands these run
+ * against the dev-only fixture (`?fixture=1`), which keeps state in
+ * sessionStorage, so each Playwright context starts on day 1 08:00. The fixture
+ * blocks any question containing "越界测试", standing in for the referee hook.
+ */
+
+const prodBuild = !!process.env.E2E_PROD;
+test.skip(prodBuild, "the control-room fixture is not served by production builds");
+
+async function open(page: Page, query = "") {
+  await page.goto(`/town-play/control?fixture=1${query}`);
+  await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", "08:00", { timeout: 30_000 });
+  await expect(page.getByTestId("control-room")).toHaveAttribute("data-source", "fixture");
+}
+
+async function openDossier(page: Page, residentId: string) {
+  await page.getByTestId("control-roster").locator(`[data-resident="${residentId}"]`).click();
+  await expect(page.getByTestId("control-dossier")).toHaveAttribute("data-resident", residentId);
+}
+
+async function ask(page: Page, question: string) {
+  await page.getByTestId("ask-input").fill(question);
+  await page.getByTestId("ask-submit").click();
+  await expect(page.getByTestId("ask-thread")).toContainText(question);
+}
+
+test.describe("control room", () => {
+  test("opens on day one with the whole roster and the map", async ({ page }) => {
+    await open(page);
+    await expect(page.getByTestId("control-clock")).toHaveAttribute("data-day", "1");
+    await expect(page.getByTestId("control-roster").locator("li")).toHaveCount(12);
+    await expect(page.getByTestId("control-map").locator("[data-resident]")).toHaveCount(12);
+  });
+
+  test("a single step moves the clock fifteen minutes while paused", async ({ page }) => {
+    await open(page);
+    await expect(page.getByTestId("time-play")).toHaveAttribute("aria-pressed", "false");
+    await page.getByTestId("time-step").click();
+    await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", "08:15");
+  });
+
+  test("fast-forward moves residents and fills the event feed", async ({ page }) => {
+    await open(page);
+    const dots = page.getByTestId("control-map").locator("[data-resident]");
+    const before = await dots.evaluateAll(nodes => nodes.map(node => (node as SVGGElement).style.transform));
+    await page.getByTestId("time-speed-16").click();
+    await page.getByTestId("time-play").click();
+    await expect(page.getByTestId("control-clock")).not.toHaveAttribute("data-time", "08:00", { timeout: 10_000 });
+    await page.getByTestId("time-play").click();
+    await expect(page.getByTestId("time-play")).toHaveAttribute("aria-pressed", "false");
+    const after = await dots.evaluateAll(nodes => nodes.map(node => (node as SVGGElement).style.transform));
+    expect(after.some((value, index) => value !== before[index])).toBe(true);
+    const events = page.getByTestId("control-events").locator("li");
+    await expect(events.first()).toBeVisible();
+
+    // Clicking an event lights its place on the map; the filter narrows by resident.
+    await events.first().locator("button").click();
+    await expect(events.first().locator("button")).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("feed-filter").selectOption("rb-zhou-yan");
+    await expect(events.first()).toContainText("周砚");
+  });
+
+  test("a dossier shows the resident's memories", async ({ page }) => {
+    await open(page);
+    await page.getByTestId("time-step").click();
+    await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", "08:15");
+    await openDossier(page, "rb-song-tang");
+    await expect(page.getByTestId("dossier-memories").locator("li").first()).toBeVisible();
+    await expect(page.getByTestId("control-dossier")).toContainText("咖啡馆店主");
+  });
+
+  test("a question gets an offline answer that survives a reload", async ({ page }) => {
+    await open(page);
+    await openDossier(page, "rb-zhou-yan");
+    await ask(page, "今天的信多吗？");
+    const thread = page.getByTestId("ask-thread");
+    await expect(thread.locator("[data-source=offline]")).toHaveText("离线回答（规则）");
+    await expect(page.getByTestId("ask-budget")).toContainText("19");
+    await page.reload();
+    await openDossier(page, "rb-zhou-yan");
+    await expect(page.getByTestId("ask-thread")).toContainText("今天的信多吗？");
+  });
+
+  test("a blocked answer is withheld, with the flag only under debug", async ({ page }) => {
+    await open(page, "&debug=1");
+    await openDossier(page, "rb-xu-zhiwei");
+    await ask(page, "越界测试：你觉得是谁拿的？");
+    await expect(page.getByTestId("ask-blocked")).toContainText("许知微欲言又止");
+    await expect(page.getByTestId("ask-debug-flag")).toBeVisible();
+
+    await page.goto("/town-play/control?fixture=1");
+    await openDossier(page, "rb-xu-zhiwei");
+    await expect(page.getByTestId("ask-blocked")).toBeVisible();
+    await expect(page.getByTestId("ask-debug-flag")).toHaveCount(0);
+  });
+
+  test("an empty budget greys out asking and says when it returns", async ({ page }) => {
+    await open(page, "&askBudget=1");
+    await openDossier(page, "rb-lin-ali");
+    await ask(page, "旅馆今晚满吗？");
+    await expect(page.getByTestId("ask-budget")).toContainText("额度用完");
+    await expect(page.getByTestId("ask-input")).toBeDisabled();
+    await expect(page.getByTestId("ask-submit")).toBeDisabled();
+    await expect(page.getByTestId("ask-composer")).toBeDisabled();
+  });
+
+  test("/ask @name from the command bar completes the name and opens the thread", async ({ page }) => {
+    await open(page);
+    const composer = page.getByTestId("ask-composer");
+    await composer.fill("/ask @宋");
+    await expect(page.locator("#ask-mentions").getByRole("option", { name: /宋棠/ })).toBeVisible();
+    await composer.press("Enter");
+    await expect(composer).toHaveValue("/ask @宋棠 ");
+    await composer.pressSequentially("咖啡馆几点开门？");
+    await composer.press("Enter");
+    await expect(page.getByTestId("control-dossier")).toHaveAttribute("data-resident", "rb-song-tang");
+    await expect(page.getByTestId("ask-thread")).toContainText("咖啡馆几点开门？");
+    await expect(composer).toHaveValue("");
+  });
+
+  test("the layout does not overflow sideways", async ({ page }) => {
+    await open(page);
+    await openDossier(page, "rb-cheng-du");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+});

@@ -1,0 +1,93 @@
+"use client";
+import { useState } from "react";
+import { ASK_MAX_LENGTH, type AskBudget, type ControlPlace, type ControlResident, type ResidentDossier } from "./control-types";
+import styles from "./control.module.css";
+
+export function budgetText(budget: AskBudget) {
+  if (budget.remaining > 0) return `今日还能问 ${budget.remaining} 次`;
+  return budget.resetsAt ? `额度用完，第 ${budget.resetsAt.day} 天 ${budget.resetsAt.time} 恢复` : "额度用完";
+}
+
+export function ControlDossier({ resident, dossier, residents, places, budget, asking, debug, onSelect, onClose, onAsk }: {
+  resident: ControlResident; dossier: ResidentDossier | null; residents: ControlResident[]; places: ControlPlace[];
+  budget: AskBudget; asking: boolean; debug: boolean;
+  onSelect: (residentId: string) => void; onClose: () => void; onAsk: (question: string) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState("");
+  const placeName = (id: string | null | undefined) => places.find(place => place.id === id)?.name ?? "路上";
+  const nameOf = (id: string) => residents.find(item => item.id === id)?.name ?? id;
+  const exhausted = budget.remaining <= 0;
+  const submit = async () => {
+    const text = draft.trim();
+    if (!text || asking || exhausted) return;
+    if (await onAsk(text)) setDraft("");
+  };
+
+  return <section className={styles.dossier} data-testid="control-dossier" data-resident={resident.id} aria-label={`${resident.name}的卷宗`}>
+    <header className={styles.dossierHead}>
+      <div>
+        <h2>{resident.name}</h2>
+        <p>{resident.role}</p>
+      </div>
+      <button type="button" className={styles.ghost} onClick={onClose}>回名册</button>
+    </header>
+
+    <dl className={styles.facts}>
+      <dt>现在</dt><dd data-testid="dossier-place">{placeName(resident.placeId)}</dd>
+      <dt>在做</dt><dd>{resident.activity}</dd>
+      {resident.heading && <><dt>要去</dt><dd>{placeName(resident.heading.placeId)}{resident.heading.arrivesBy ? `（约 ${resident.heading.arrivesBy} 到）` : ""}</dd></>}
+    </dl>
+    {dossier && <p className={styles.bio}>{dossier.publicBio}</p>}
+
+    {dossier && dossier.relations.length > 0 && <div className={styles.block}>
+      <h3>相识</h3>
+      <ul className={styles.relations}>
+        {dossier.relations.map(relation => <li key={relation.residentId}>
+          <button type="button" onClick={() => onSelect(relation.residentId)}>{nameOf(relation.residentId)}</button>
+          <span>{relation.label}</span>
+        </li>)}
+      </ul>
+    </div>}
+
+    <div className={styles.block}>
+      <h3>最近记得的事</h3>
+      {!dossier ? <p className={styles.muted}>翻阅中……</p>
+        : dossier.memories.length === 0 ? <p className={styles.muted}>还没有记下什么。</p>
+        : <ol className={styles.memories} data-testid="dossier-memories">
+          {dossier.memories.map(memory => <li key={memory.id}>
+            <time>第{memory.day}天 {memory.time}</time>
+            <span className={styles.memoryPlace}>{placeName(memory.placeId)}</span>
+            <p>{memory.summary}</p>
+            <meter min={0} max={1} value={memory.confidence} title={`把握 ${Math.round(memory.confidence * 100)}%`} />
+          </li>)}
+        </ol>}
+    </div>
+
+    <div className={styles.block}>
+      <h3>问{resident.name}</h3>
+      <div className={styles.thread} data-testid="ask-thread">
+        {dossier?.asks.length ? dossier.asks.map(record => <div key={record.id} className={styles.exchange} data-ask={record.id}>
+          <p className={styles.bubbleQ}><time>第{record.at.day}天 {record.at.time}</time>{record.question}</p>
+          {record.blocked
+            ? <p className={`${styles.bubbleA} ${styles.bubbleBlocked}`} data-testid="ask-blocked">
+              {resident.name}欲言又止。
+              {debug && <span className={styles.debugFlag} data-testid="ask-debug-flag">越界 · 已拦截</span>}
+            </p>
+            : <p className={styles.bubbleA}>{record.answer}</p>}
+          <span className={styles.sourceTag} data-source={record.source}>{record.source === "model" ? "模型回答" : "离线回答（规则）"}</span>
+        </div>) : <p className={styles.muted}>还没问过。</p>}
+      </div>
+      <form className={styles.askForm} onSubmit={event => { event.preventDefault(); void submit(); }}>
+        <textarea value={draft} maxLength={ASK_MAX_LENGTH} rows={2} placeholder={exhausted ? "今天问不了了" : `想问${resident.name}什么？`}
+          disabled={exhausted} aria-label={`问${resident.name}`} data-testid="ask-input"
+          onChange={event => setDraft(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
+        <div className={styles.askMeta}>
+          <span data-testid="ask-budget">{budgetText(budget)}</span>
+          <span>{draft.length}/{ASK_MAX_LENGTH}</span>
+          <button type="submit" disabled={exhausted || asking || !draft.trim()} data-testid="ask-submit">{asking ? "等回话……" : "问"}</button>
+        </div>
+      </form>
+    </div>
+  </section>;
+}
