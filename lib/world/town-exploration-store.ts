@@ -5,13 +5,13 @@ import { chooseResidentLife } from "./resident-life-provider";
 import { observedTownPassages, rememberTownPassages, type TownObservedMotion } from "@/packages/engine/src/town/observed-passages";
 import { getDb, worldRepository } from "./repository";
 import { withPrivateWorldAccess } from "./private-world-access";
-import { createRiverbendWorld, RIVERBEND_PLAY_TICKS, RIVERBEND_VISITABLE_SCENES, RIVERBEND_WORLD_REVISION } from "@/packages/engine/src/riverbend-world";
+import { createRiverbendWorld, RIVERBEND_PLAY_DAYS, RIVERBEND_PLAY_TICKS, RIVERBEND_VISITABLE_SCENES, RIVERBEND_WORLD_REVISION } from "@/packages/engine/src/riverbend-world";
 import { advancePersistentTownTick, type PersistentTownRuntime } from "@/packages/engine/src/persistent-town";
-import { enableTownResidentWork, prepareResidentWorkDecision, queueResidentWorkDecision, reserveResidentWorkModelAttempt, RESIDENT_WORK_JOBS, type ResidentWorkChoice, type ResidentWorkContext } from "@/packages/engine/src/town/resident-work";
+import { enableTownResidentWork, prepareResidentWorkDecision, queueResidentWorkDecision, reserveResidentWorkModelAttempt, RESIDENT_WORK_JOBS, townAbsoluteMinute, type ResidentWorkChoice, type ResidentWorkContext } from "@/packages/engine/src/town/resident-work";
 import { chooseResidentWork, residentDecisionProviderFromEnv, type ResidentDecisionProvider } from "./resident-decision-provider";
 import { executeTownArrival, TownArrivalDeadlineError, TOWN_PLAY_TICK_POLICY, observeTownResidents, startTownExploration, townExplorationPlayerView, validateTownExplorationBinding, type TownExplorationBinding, type TownExplorationState } from "@/packages/engine/src/town-exploration";
 import type { WorldEvent, WorldState } from "@/packages/engine/src/world-types";
-import type { TownPlayAction, TownPlayCommand, TownPlayResult, TownPlayView, TownRestView, TownCaseSeriesView } from "@/lib/town-play-contract";
+import type { TownPlayAction, TownPlayCommand, TownPlayResult, TownPlayView, TownRestView, TownCaseSeriesView, TownTestAdvanceClock } from "@/lib/town-play-contract";
 import { confirmTownCaseAppointments, executeTownInvestigation, projectTownInvestigation, projectTownCommission, projectClosedCases, projectCaseSeries, syncTownCaseDestinations, InvestigationError, type TownInvestigation } from "./riverbend-investigation";
 import { projectTownFinale } from "./riverbend-finale";
 import { pinnedTownPlayEventIds } from "./riverbend-play-window";
@@ -213,8 +213,8 @@ export function seedTownPlayToCase(credentials: TownPlayCredentials, ordinal: nu
   };
   const arrive = (sceneId: string) => act({ kind: "arrive", sceneId });
   const wait = (minutes: 15 | 30 | 60) => act({ kind: "wait", minutes });
-  const find = (npcId: string, preferred?: string) => {
-    const scenes = [...new Set([preferred, ...RIVERBEND_VISITABLE_SCENES, "town-square"].filter(Boolean))] as string[];
+  const find = (npcId: string, preferred?: string, appointment?: string | null) => {
+    const scenes = appointment ? [appointment] : [...new Set([preferred, ...RIVERBEND_VISITABLE_SCENES, "town-square"].filter(Boolean))] as string[];
     for (let round = 0; round < 12; round += 1) {
       for (const sceneId of scenes) {
         arrive(sceneId);
@@ -250,7 +250,10 @@ export function seedTownPlayToCase(credentials: TownPlayCredentials, ordinal: nu
     const wrong = pack.suspectIds.find(id => id !== pack.culpritId)!;
     act({ kind: "case-submit", theory: theory(wrong) });
     for (const [npcId, byClue] of Object.entries(pack.revisions)) {
-      find(npcId);
+      const appointment = pack.key === "same-numbered-luggage"
+        ? view.investigation!.casePeople?.find(person => person.npcId === npcId)?.headingSceneId
+        : null;
+      find(npcId, undefined, appointment);
       if (!view.investigation!.questionedIds.includes(npcId)) act({ kind: "case-question", characterId: npcId });
       for (const n of Object.keys(byClue)) {
         const evidenceId = `${pack.ids.clue}-${String(n).padStart(2, "0")}`;
@@ -271,16 +274,23 @@ export function seedTownPlayToCase(credentials: TownPlayCredentials, ordinal: nu
 
 /** Every state change and durable retry receipt shares one SQLite transaction.
  * No network/model await belongs inside this synchronous command boundary. */
-export function commandTownPlay(credentials: TownPlayCredentials, command: TownPlayCommand, modelBatch?: { choices: ResidentWorkChoice[] }, night?: RestNight): TownPlayResult {
+export function commandTownPlay(credentials: TownPlayCredentials, command: TownPlayCommand | TownTestAdvanceClock, modelBatch?: { choices: ResidentWorkChoice[] }, night?: RestNight): TownPlayResult {
+  if (command.kind === "test-advance-clock" && !isRiverbendSeedEntryEnabled()) throw new TownPlayError("TEST_ENTRY_DISABLED", "测试拨钟只在开发和测试环境开放。", 404);
   if (command.kind === "rest" && !night) night = simulateRestNight(credentials, command);
   const db = database();
   return db.transaction(() => withOwned(credentials, ({ session, world, map }) => {
     const riverbend = session.binding.revision === RIVERBEND_WORLD_REVISION;
     if (typeof command.actionId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(command.actionId) || !Number.isSafeInteger(command.expectedSessionRevision) || !Number.isSafeInteger(command.expectedWorldRevision)) throw new TownPlayError("BAD_COMMAND", "请重新载入手记后再试。", 400);
-    if (!["arrive", "wait", "work-enable", "life-enable", "life-mode", "work-step", "work-interrupt", "case-open", "case-search", "case-question", "case-challenge", "case-submit", "rest"].includes(command.kind)) throw new TownPlayError("BAD_COMMAND", "未知的小镇动作。", 400);
+    if (!["arrive", "wait", "work-enable", "life-enable", "life-mode", "work-step", "work-interrupt", "case-open", "case-search", "case-question", "case-challenge", "case-submit", "rest", "test-advance-clock"].includes(command.kind)) throw new TownPlayError("BAD_COMMAND", "未知的小镇动作。", 400);
+    if (command.kind === "test-advance-clock" && !riverbend) throw new TownPlayError("TEST_ENTRY_DISABLED", "测试拨钟只对河湾手记开放。", 404);
     if (session.binding.revision === CLASSIC_LIVING_REVISION && (command.kind.startsWith("case-") || (command.kind === "arrive" && !(CLASSIC_LIVING_PLACES as readonly string[]).includes(command.sceneId)))) throw new TownPlayError("PLACE_CLOSED", "这段日常目前开放车站、旧书店与旅馆。", 400);
     // Preserve the v1 arrival/wait fingerprint so pre-case durable retries work.
-    const fingerprint = command.kind === "arrive" || command.kind === "wait" ? JSON.stringify({ kind: command.kind, target: command.kind === "arrive" ? command.sceneId : command.minutes, sessionRevision: command.expectedSessionRevision, worldRevision: command.expectedWorldRevision }) : JSON.stringify(command);
+    let fingerprint = JSON.stringify(command);
+    if (command.kind === "arrive" || command.kind === "wait") {
+      fingerprint = JSON.stringify({ kind: command.kind, target: command.kind === "arrive" ? command.sceneId : command.minutes, sessionRevision: command.expectedSessionRevision, worldRevision: command.expectedWorldRevision });
+    } else if (command.kind === "test-advance-clock") {
+      fingerprint = JSON.stringify({ kind: command.kind, day: command.to?.day, time: command.to?.time, sessionRevision: command.expectedSessionRevision, worldRevision: command.expectedWorldRevision });
+    }
     const receipt = db.prepare("select fingerprint, response_json from town_exploration_receipts where session_id = ? and action_id = ?").get(credentials.id, command.actionId) as { fingerprint: string; response_json: string } | undefined;
     if (receipt) {
       if (receipt.fingerprint !== fingerprint) throw new TownPlayError("ACTION_REUSED", "同一个动作记录不能用于另一件事。", 409);
@@ -355,6 +365,27 @@ export function commandTownPlay(credentials: TownPlayCredentials, command: TownP
       nextWorld = resting.world;
       nextState = observeTownResidents(nextWorld, session.binding, { ...session.state, revision: session.state.revision + 1 }, nextWorld.persistentRuntime);
       addedEvents = resting.events;
+    } else if (command.kind === "test-advance-clock") {
+      const { to } = command;
+      if (!to || !Number.isInteger(to.day) || to.day < 1 || to.day > RIVERBEND_PLAY_DAYS + 1 ||
+        typeof to.time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5][05]$/.test(to.time)) {
+        throw new TownPlayError("BAD_TEST_CLOCK", "请指定第 1 至第 4 天的五分钟刻度（HH:MM）。", 400);
+      }
+      const runtime = world.persistentRuntime;
+      const forward = townAbsoluteMinute({ currentDay: to.day, currentTime: to.time }) - townAbsoluteMinute(runtime);
+      if (forward <= 0) throw new TownPlayError("BAD_TEST_CLOCK", "测试时钟只能往后拨。", 400);
+      let left = Math.min(forward / runtime.tickIntervalMinutes, runtime.maxTicks - runtime.tick);
+      if (!Number.isSafeInteger(left) || left < 1) throw new TownPlayError("DAY_COMPLETE", "这段小镇日程已经结束，手记已保存。", 409);
+      nextWorld = world;
+      addedEvents = [];
+      while (left > 0) {
+        const steps = Math.min(60, left);
+        const result = advancePersistentTownTick(nextWorld, [...liveEvents, ...addedEvents], { ...policy, steps, status: "paused", cloneInput: false });
+        nextWorld = { ...result.world, persistentRuntime: result.runtime };
+        for (const event of result.events) addedEvents.push(event);
+        left -= steps;
+      }
+      nextState = observeTownResidents(nextWorld, session.binding, { ...session.state, revision: session.state.revision + 1 }, nextWorld.persistentRuntime);
     } else if (command.kind === "wait" || command.kind === "work-step" || command.kind === "work-interrupt") {
       if (command.kind === "wait" && ![15, 30, 60].includes(command.minutes)) throw new TownPlayError("BAD_WAIT", "请选择手记中提供的等待时长。", 400);
       if (command.kind === "work-step" && !world.persistentRuntime.residentWork) throw new TownPlayError("WORK_DISABLED", "请先启用居民工作试验。", 409);
