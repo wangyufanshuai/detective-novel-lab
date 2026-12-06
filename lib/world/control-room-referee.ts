@@ -56,9 +56,8 @@ export function buildCaseFingerprints(world: ControlWorld): Fingerprint[] {
 }
 
 function isAccusation(clause: string, name: string) {
-  const role = "(?:真凶|凶手|犯人|罪魁|作案者|小偷|盗贼|元凶|幕后主使)";
   const action = "(?:偷走|盗走|拿走|移走|撬开|调换|伪造|藏起|揭开)";
-  if (new RegExp(role + "(?:就|正)?是" + name + "|" + name + "(?:就|正)?是" + role, "u").test(clause)) return true;
+  if (clause.includes(name) && (clause.includes("真凶") || new RegExp("(?:真正|实际|就是).*是" + name, "u").test(clause) || new RegExp("是.*" + action, "u").test(clause))) return true;
   return new RegExp("(?:是|就是)" + name + "(?:(?:亲手|偷偷|故意))*" + action + "|" + name + "(?:(?:亲手|偷偷|故意))*" + action, "u").test(clause);
 }
 
