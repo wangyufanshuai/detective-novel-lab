@@ -7,6 +7,7 @@ import type { WorldEvent } from "@/packages/engine/src/world-types";
 import { ControlRoomError, type ControlSession, type ControlWorld } from "./control-room-store";
 import { worldRepository } from "./repository";
 import { projectControlM2a } from "./control-room-m2a";
+import { readControlM2a } from "./control-room-m2a";
 
 export const clockAt = (minute: number) => ({
   day: Math.floor(minute / 1440) + 1,
@@ -139,4 +140,13 @@ export function projectControl(owned: ControlSession) {
     m2a: projectControlM2a(owned),
     askBudget: { remaining: controlAskBudget(owned), resetsAt: nextDay <= end ? clockAt(nextDay) : null },
   };
+}
+
+export function projectControlCausal(owned: ControlSession, eventId: string) {
+  const state = readControlM2a(owned);
+  const event = state.actionLedger.find(item => item.id === eventId);
+  if (!event) throw new ControlRoomError("EVENT_NOT_FOUND", "找不到这条公开事件。", 404);
+  const decision = state.decisions.find(item => item.id === event.decisionId);
+  const actorId = event.actorIds[0];
+  return { schema: "control-causal-chain.v1", event: { id: event.id, summary: event.publicSummary, day: event.day, time: event.time, changesWorld: event.changesWorld }, decision: decision ? { id: decision.id, residentId: decision.npcId, actionKind: decision.actionKind, reason: decision.reason, source: decision.source } : null, context: { needs: state.needs[actorId], money: state.money[actorId] ?? 0, debts: state.debts.filter(debt => debt.lenderId === actorId || debt.borrowerId === actorId), presentResidentIds: event.witnessIds } };
 }

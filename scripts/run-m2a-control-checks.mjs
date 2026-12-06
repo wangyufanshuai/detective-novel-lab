@@ -9,6 +9,7 @@ process.env.AI_PROVIDER = "mock";
 process.env.NODE_ENV = "test";
 const { load } = createNoirTestLoader();
 const { GET, POST } = load("app/api/v1/town-play/control/route.ts");
+const { GET: GET_REPLAY } = load("app/api/v1/town-play/control/replay/route.ts");
 const endpoint = "http://localhost:3187/api/v1/town-play/control";
 let cookie = "";
 async function send(body, query = "") {
@@ -29,5 +30,14 @@ try {
   const dossier = await send(undefined, "?dossier=rb-bai-lu");
   assert.ok(dossier.data.data.m2a);
   assert.equal(typeof dossier.data.data.m2a.money, "number");
+  const causalId = advanced.data.data.m2a.events.at(-1).id;
+  const causal = await send(undefined, `?causal=${encodeURIComponent(causalId)}`);
+  assert.equal(causal.data.data.schema, "control-causal-chain.v1");
+  assert.equal(causal.data.data.event.id, causalId);
+  const replay = await GET_REPLAY(new NextRequest("http://localhost:3187/api/v1/town-play/control/replay", { headers: { Cookie: cookie } }));
+  const replayData = await replay.json();
+  assert.equal(replay.status, 200);
+  assert.equal(replayData.data.schema, "m2a-replay.v1");
+  assert.ok(!JSON.stringify(replayData).includes("secret"));
   console.log("PASS M2-a control projection and synchronized advance");
 } finally { removeDatabaseFiles(database.dbPath); }

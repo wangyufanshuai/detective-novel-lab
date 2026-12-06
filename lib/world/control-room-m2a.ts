@@ -37,3 +37,13 @@ export function projectControlM2a(owned: ControlSession) {
     recentDecision: state.decisions.at(-1) ? { ...state.decisions.at(-1) } : null, events: recent,
   };
 }
+export function exportControlM2aReplay(owned: ControlSession) {
+  const state = readControlM2a(owned);
+  return {
+    schema: "m2a-replay.v1", seed: state.world.seed, worldId: state.world.id,
+    residents: state.world.npcs.map(npc => ({ id: npc.id, name: npc.name, role: npc.role })),
+    places: state.world.locations.map(place => ({ id: place.id, name: place.name, kind: place.kind, x: place.x ?? 0, y: place.y ?? 0 })),
+    initialState: { items: state.initialSnapshot.items, money: state.initialSnapshot.money, debts: state.initialSnapshot.debts, needs: state.initialSnapshot.needs, emotions: state.initialSnapshot.emotions, relationships: state.initialSnapshot.relationships, worldRevision: state.initialSnapshot.worldRevision, currentDay: state.initialSnapshot.currentDay, currentTime: state.initialSnapshot.currentTime },
+    events: state.actionLedger.map(event => ({ id: event.id, day: event.day, time: event.time, type: event.type, actorIds: event.actorIds, locationId: event.locationId, summary: event.publicSummary, tags: event.tags, actionKind: event.actionKind, params: event.params, stateDeltas: event.stateDeltas, witnessIds: event.witnessIds, decisionId: event.decisionId, worldRevision: event.worldRevision, changesWorld: event.changesWorld, ...(event.refusal ? { refusal: event.refusal } : {}) })),
+  };
+}
