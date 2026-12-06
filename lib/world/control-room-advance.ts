@@ -40,7 +40,9 @@ export function advanceControl(credentials: ControlCredentials, command: Advance
   const runtime = world.persistentRuntime;
   const left = runtime.maxTicks - runtime.tick;
   if (left <= 0) throw new ControlRoomError("DAY_COMPLETE", "河湾的模拟日程已经结束。");
-  const steps = Math.min(left, command.minutes / runtime.tickIntervalMinutes);
+  const requestedSteps = command.minutes / runtime.tickIntervalMinutes;
+  if (requestedSteps > left) throw new ControlRoomError("DAY_COMPLETE", "这次推进会越过河湾的模拟期限。", 409);
+  const steps = requestedSteps;
   // Same tick boundary and snapshot policy as the Riverbend clock. Resident
   // work and life resolve through their existing deterministic rule path.
   const advanced = advancePersistentTownTick(world, events, {
