@@ -6,6 +6,7 @@ import { residentWorkPlayerView, townAbsoluteMinute } from "@/packages/engine/sr
 import type { WorldEvent } from "@/packages/engine/src/world-types";
 import { ControlRoomError, type ControlSession, type ControlWorld } from "./control-room-store";
 import { worldRepository } from "./repository";
+import { projectControlM2a } from "./control-room-m2a";
 
 export const clockAt = (minute: number) => ({
   day: Math.floor(minute / 1440) + 1,
@@ -89,6 +90,7 @@ export function projectControlDossier({ world, db, row }: ControlSession, reside
     publicBio: resident.name + "是河湾的" + resident.role + "。",
     memories: controlMemories(world, residentId), relations: publicRelations(world, residentId),
     asks: asks.reverse().map(ask => JSON.parse(ask.public_json) as ControlAskRecord),
+    m2a: (() => { const state = projectControlM2a({ world, db, row }); return { items: state.items.filter(item => item.ownerId === residentId || item.holderId === residentId), money: state.money[residentId] ?? 0, debts: state.debts.filter(debt => debt.lenderId === residentId || debt.borrowerId === residentId), needs: state.needs[residentId], emotions: state.emotions[residentId], recentDecision: state.recentDecision && state.recentDecision.npcId === residentId ? state.recentDecision : null }; })(),
   };
 }
 
@@ -133,7 +135,8 @@ export function projectControl(owned: ControlSession) {
   return {
     schema: "control-observation.v1" as const, sessionRevision: row.revision, worldRevision: runtime.commandRevision ?? 0,
     clock: { ...clockAt(minute), tick: runtime.tick, tickMinutes: runtime.tickIntervalMinutes, endsAt: clockAt(end) },
-    places, residents, events,
+    places, residents, events: [...events, ...projectControlM2a(owned).events].sort(byTime).slice(-80),
+    m2a: projectControlM2a(owned),
     askBudget: { remaining: controlAskBudget(owned), resetsAt: nextDay <= end ? clockAt(nextDay) : null },
   };
 }
