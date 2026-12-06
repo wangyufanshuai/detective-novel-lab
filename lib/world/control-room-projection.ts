@@ -77,17 +77,32 @@ export function controlMemories(world: ControlWorld, residentId: string): Memory
   return [...authored, ...live].sort(byTime).slice(-10).reverse();
 }
 
-export function projectControlDossier({ world }: ControlSession, residentId: string) {
+export function projectControlDossier({ world, db, row }: ControlSession, residentId: string) {
   const resident = world.npcs.find(npc => npc.id === residentId && npc.alive);
   if (!resident) throw new ControlRoomError("RESIDENT_NOT_FOUND", "这位居民不在河湾。", 404);
+  const asks = db.prepare("select public_json from town_control_asks where session_id = ? and resident_id = ? and public_json is not null order by rowid desc limit 40")
+    .all(row.id, residentId) as { public_json: string }[];
   return {
     schema: "control-dossier.v1" as const, residentId,
     publicBio: resident.name + "是河湾的" + resident.role + "。",
-    memories: controlMemories(world, residentId), relations: publicRelations(world, residentId), asks: [],
+    memories: controlMemories(world, residentId), relations: publicRelations(world, residentId),
+    asks: asks.reverse().map(ask => JSON.parse(ask.public_json) as ControlAskRecord),
   };
 }
 
-export function projectControl({ world, row }: ControlSession) {
+export type ControlAskRecord = {
+  id: string; at: { day: number; time: string }; question: string;
+  answer: string | null; source: "model" | "offline"; blocked: boolean;
+};
+
+export function controlAskBudget({ db, row, world }: ControlSession) {
+  const count = db.prepare("select count(*) as count from town_control_asks where session_id = ? and day = ? and charged = 1")
+    .get(row.id, world.persistentRuntime.currentDay) as { count: number };
+  return Math.max(0, controlLimit("CONTROL_ASKS_PER_DAY", 20, 1000) - count.count);
+}
+
+export function projectControl(owned: ControlSession) {
+  const { world, row } = owned;
   const runtime = world.persistentRuntime;
   const map = runtime.mapPacks?.find(pack => pack.manifest.id === runtime.currentMapPackId);
   if (!map) throw new ControlRoomError("MAP_UNAVAILABLE", "河湾地图暂时无法恢复。");
@@ -117,6 +132,6 @@ export function projectControl({ world, row }: ControlSession) {
     schema: "control-observation.v1" as const, sessionRevision: row.revision, worldRevision: runtime.commandRevision ?? 0,
     clock: { ...clockAt(minute), tick: runtime.tick, tickMinutes: runtime.tickIntervalMinutes, endsAt: clockAt(end) },
     places, residents, events,
-    askBudget: { remaining: controlLimit("CONTROL_ASKS_PER_DAY", 20, 1000), resetsAt: nextDay <= end ? clockAt(nextDay) : null },
+    askBudget: { remaining: controlAskBudget(owned), resetsAt: nextDay <= end ? clockAt(nextDay) : null },
   };
 }

@@ -13,7 +13,7 @@ export function residentDecisionProviderFromEnv(env: Record<string, string | und
   return null;
 }
 
-async function boundedResponse(response: Response) {
+export async function boundedResidentProviderResponse(response: Response) {
   if (!response.ok || !response.body) throw new Error("provider-unavailable");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -87,7 +87,7 @@ export async function chooseResidentCandidate(input: {
           ]
         })
       });
-      const envelope = await boundedResponse(response);
+      const envelope = await boundedResidentProviderResponse(response);
       const content = envelope?.choices?.[0]?.message?.content;
       if (typeof content !== "string" || content.length > 256) return null;
       // JSON.parse alone accepts duplicate keys. Require one literal key and

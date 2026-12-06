@@ -31,6 +31,14 @@ export function controlDatabase() {
         session_id text not null, action_id text not null, fingerprint text not null,
         response_json text not null, primary key(session_id, action_id)
       );
+      create table if not exists town_control_asks (
+        session_id text not null, action_id text not null, resident_id text not null,
+        day integer not null, time text not null, charged integer not null,
+        lease text not null, lease_until integer not null, question text not null, fallback text not null,
+        public_json text, audit_json text, primary key(session_id, action_id)
+      );
+      create index if not exists town_control_ask_day on town_control_asks (session_id, day, charged);
+      create index if not exists town_control_ask_resident on town_control_asks (session_id, resident_id);
     `);
     initialized.add(db);
   }
@@ -66,11 +74,15 @@ export function withControlSession<T>(credentials: ControlCredentials, action: (
   });
 }
 
-export function readControlReceipt<T>({ db, row }: ControlSession, actionId: string, fingerprint: string): T | undefined {
+export function readControlReceipt<T>({ db, row }: ControlSession, actionId: string, fingerprint: string, allowPending = false): T | undefined {
   const saved = db.prepare("select fingerprint, response_json from town_control_receipts where session_id = ? and action_id = ?")
     .get(row.id, actionId) as Receipt | undefined;
   if (!saved) return undefined;
   if (saved.fingerprint !== fingerprint) throw new ControlRoomError("ACTION_REUSED", "同一个动作记录不能用于另一件事。");
+  if (saved.response_json === "null") {
+    if (allowPending) return undefined;
+    throw new ControlRoomError("ASK_PENDING", "这一问仍在处理，请用原动作标识重试。");
+  }
   return JSON.parse(saved.response_json) as T;
 }
 
