@@ -4,7 +4,7 @@ import { AskComposer } from "./AskComposer";
 import { ControlDossier } from "./ControlDossier";
 import { ControlMap, type Highlight } from "./ControlMap";
 import type { ControlEvent, ControlObservation } from "./control-types";
-import { SPEED_MINUTES, useControlRoom, type Speed } from "./useControlRoom";
+import { minutesLeft, SPEED_MINUTES, useControlRoom, type Speed } from "./useControlRoom";
 import styles from "./control.module.css";
 
 const SPEEDS: Speed[] = [1, 4, 16];
@@ -16,13 +16,19 @@ export default function ControlRoom() {
   const [filter, setFilter] = useState<string>("");
   const [sideOpen, setSideOpen] = useState(true);
   const resident = view?.residents.find(item => item.id === room.selected) ?? null;
-  const ended = Boolean(view && room.error?.code === "WINDOW_ENDED");
+  const left = minutesLeft(view);
+  const ended = Boolean(view && (room.error?.code === "DAY_COMPLETE" || (left !== null && left < 15)));
 
-  return <main className={styles.room} lang="zh-CN" data-testid="control-room" data-source={room.sourceKind ?? "loading"}>
+  return <main className={styles.room} lang="zh-CN" data-testid="control-room" data-source={room.sourceKind ?? "loading"}
+    data-contract-checked={room.contract.checked} data-contract-errors={room.contract.errors.length}>
     <header className={styles.top}>
       <div className={styles.brand}>
         <h1>河湾 · 天道</h1>
         <span className={styles.badge}>{room.sourceKind === "fixture" ? "假数据固件" : room.sourceKind === "server" ? "河湾后端" : "连接中"}</span>
+        {room.contract.errors.length > 0 && <span className={`${styles.badge} ${styles.contractBad}`} data-testid="contract-issues"
+          title={room.contract.errors.slice(-5).map(issue => `${issue.at} ${issue.path}: ${issue.problem}`).join("\n")}>
+          契约不符 {room.contract.errors.length} 处（详见控制台）
+        </span>}
       </div>
       {view && <AskComposer residents={view.residents} disabled={room.asking || view.askBudget.remaining <= 0} onAsk={room.ask} />}
     </header>

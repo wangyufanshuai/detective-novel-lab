@@ -129,8 +129,9 @@ export function createFixtureSource(options: { askBudget?: number } = {}): Contr
     kind: "fixture",
     async observe() { return settle(observation()); },
     async advance(minutes: AdvanceMinutes) {
-      if (state.abs >= END) throw new ControlError("WINDOW_ENDED", "河湾的这几天已经过完了。");
-      for (let i = 0; i < minutes / TICK && state.abs < END; i++) step();
+      // Same rule as the backend: a step that would cross the deadline is refused whole.
+      if (state.abs + minutes > END) throw new ControlError("DAY_COMPLETE", state.abs >= END ? "河湾的模拟日程已经结束。" : "这次推进会越过河湾的模拟期限。");
+      for (let i = 0; i < minutes / TICK; i++) step();
       state.revision++; save();
       return settle(observation());
     },

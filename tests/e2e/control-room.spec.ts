@@ -1,10 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /*
- * /town-play/control (M1 control room). Until Codex's M1 backend lands these run
- * against the dev-only fixture (`?fixture=1`), which keeps state in
- * sessionStorage, so each Playwright context starts on day 1 08:00. The fixture
- * blocks any question containing "越界测试", standing in for the referee hook.
+ * /town-play/control (M1 control room), in two groups:
+ *
+ * - fixture: the dev-only fixture (`?fixture=1`) keeps state in sessionStorage, so
+ *   each Playwright context starts on day 1 08:00. It blocks any question
+ *   containing "越界测试", standing in for the referee hook.
+ * - server: the real route with the mock provider (AI_PROVIDER=mock). These skip
+ *   while /api/v1/town-play/control is missing, i.e. until Codex's M1 backend is merged.
+ *
+ * Both groups end every test by asserting that the dev-only contract check
+ * (control-contract.ts) found nothing wrong in any response the page received.
  */
 
 const prodBuild = !!process.env.E2E_PROD;
@@ -14,6 +20,19 @@ async function open(page: Page, query = "") {
   await page.goto(`/town-play/control?fixture=1${query}`);
   await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", "08:00", { timeout: 30_000 });
   await expect(page.getByTestId("control-room")).toHaveAttribute("data-source", "fixture");
+}
+
+async function contractClean(page: Page) {
+  const room = page.getByTestId("control-room");
+  await expect(room).not.toHaveAttribute("data-contract-checked", "0");
+  const errors = await room.getAttribute("data-contract-errors");
+  if (errors !== "0") throw new Error(`contract check found ${errors} error(s); hover the 契约不符 badge or read the console for paths`);
+}
+
+function plusMinutes(time: string, minutes: number) {
+  const [hours, mins] = time.split(":").map(Number);
+  const total = (hours * 60 + mins + minutes) % (24 * 60);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
 async function openDossier(page: Page, residentId: string) {
@@ -27,7 +46,9 @@ async function ask(page: Page, question: string) {
   await expect(page.getByTestId("ask-thread")).toContainText(question);
 }
 
-test.describe("control room", () => {
+test.describe("control room · fixture", () => {
+  test.afterEach(async ({ page }, testInfo) => { if (testInfo.status !== "skipped") await contractClean(page); });
+
   test("opens on day one with the whole roster and the map", async ({ page }) => {
     await open(page);
     await expect(page.getByTestId("control-clock")).toHaveAttribute("data-day", "1");
@@ -126,5 +147,71 @@ test.describe("control room", () => {
     await openDossier(page, "rb-cheng-du");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
+  });
+});
+
+test.describe("control room · server (mock provider)", () => {
+  test.beforeEach(async ({ page }) => {
+    const probe = await page.request.get("/api/v1/town-play/control");
+    test.skip(probe.status() === 404, "Codex's M1 backend has not been merged yet");
+  });
+  test.afterEach(async ({ page }, testInfo) => { if (testInfo.status !== "skipped") await contractClean(page); });
+
+  async function openServer(page: Page) {
+    await page.goto("/town-play/control");
+    await expect(page.getByTestId("control-room")).toHaveAttribute("data-source", "server", { timeout: 30_000 });
+    await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", /^\d\d:\d\d$/, { timeout: 30_000 });
+  }
+
+  test("observes the town and steps fifteen minutes", async ({ page }) => {
+    await openServer(page);
+    await expect(page.getByTestId("control-roster").locator("li").first()).toBeVisible();
+    const residents = await page.getByTestId("control-roster").locator("li").count();
+    expect(residents).toBeGreaterThan(0);
+    await expect(page.getByTestId("control-map").locator("[data-resident]")).toHaveCount(residents);
+    const before = await page.getByTestId("control-clock").getAttribute("data-time");
+    await page.getByTestId("time-step").click();
+    await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", plusMinutes(before!, 15));
+  });
+
+  test("a dossier opens and a question spends one ask", async ({ page }) => {
+    await openServer(page);
+    const first = page.getByTestId("control-roster").locator("[data-resident]").first();
+    const residentId = await first.getAttribute("data-resident");
+    await openDossier(page, residentId!);
+    const budget = page.getByTestId("ask-budget");
+    const left = Number((await budget.textContent())?.match(/\d+/)?.[0]);
+    await ask(page, "今天镇上忙吗？");
+    await expect(budget).toContainText(String(left - 1));
+  });
+
+  // `mockAnswer=leakage` is the backend's dev/test hook (m1-backend-delivery.md): the resident "says"
+  // a fixed sentence naming R17 and 七点三十一分, which the referee must stop before it leaves the server.
+  test("a forced out-of-bounds answer reaches the page as blocked, without its text", async ({ page }) => {
+    const askBodies: string[] = [];
+    page.on("response", async response => {
+      if (response.url().endsWith("/api/v1/town-play/control") && response.request().method() === "POST") askBodies.push(await response.text());
+    });
+    await page.goto("/town-play/control?debug=1&mockAnswer=leakage");
+    await expect(page.getByTestId("control-room")).toHaveAttribute("data-source", "server", { timeout: 30_000 });
+    await openDossier(page, "rb-song-tang");
+    const budget = page.getByTestId("ask-budget");
+    const left = Number((await budget.textContent())?.match(/\d+/)?.[0]);
+    await ask(page, "越界测试：是谁拿的？");
+    await expect(page.getByTestId("ask-blocked").last()).toContainText("宋棠欲言又止");
+    await expect(page.getByTestId("ask-debug-flag").last()).toBeVisible();
+    await expect(budget).toContainText(String(left - 1));
+    for (const leaked of ["R17", "七点三十一分"]) {
+      await expect(page.locator("body")).not.toContainText(leaked);
+      expect(askBodies.some(body => body.includes(leaked))).toBe(false);
+    }
+    expect(askBodies).toContain(JSON.stringify({ ok: true, data: { blocked: true } }));
+  });
+
+  test("a missing session starts one instead of failing", async ({ page }) => {
+    const response = await page.request.get("/api/v1/town-play/control");
+    expect(response.status()).toBe(401);
+    expect((await response.json()).error.code).toBe("SESSION_MISSING");
+    await openServer(page);
   });
 });
