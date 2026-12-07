@@ -3,6 +3,7 @@ import { TOWN_PLAY_TICK_POLICY } from "@/packages/engine/src/town-exploration";
 import { controlDatabase, controlRevisionConflict, ControlRoomError, incrementControlRevision, readControlReceipt, saveControlReceipt, withControlSession, type ControlCredentials, type ControlWorld } from "./control-room-store";
 import { projectControl } from "./control-room-projection";
 import { worldRepository } from "./repository";
+import { advanceControlM2a } from "./control-room-m2a";
 
 type Advance = { command: "advance"; actionId: string; minutes: 15 | 60 | 240; expectedWorldRevision: number; expectedSessionRevision?: number };
 type Observation = ReturnType<typeof projectControl>;
@@ -57,6 +58,7 @@ export function advanceControl(credentials: ControlCredentials, command: Advance
     if (!worldRepository.saveWorldBundleIfRuntimeRevision({
       world: nextWorld, events: advanced.events, expectedRevision: command.expectedWorldRevision, compactRiverbend: true,
     })) throw controlRevisionConflict();
+    advanceControlM2a(owned, command.minutes, nextWorld, advanced.events);
     incrementControlRevision(owned);
     const data = projectControl({ ...owned, world: nextWorld });
     saveControlReceipt(owned, command.actionId, fingerprint, data);

@@ -6,6 +6,8 @@ import { residentWorkPlayerView, townAbsoluteMinute } from "@/packages/engine/sr
 import type { WorldEvent } from "@/packages/engine/src/world-types";
 import { ControlRoomError, type ControlSession, type ControlWorld } from "./control-room-store";
 import { worldRepository } from "./repository";
+import { projectControlM2a } from "./control-room-m2a";
+import { readControlM2a } from "./control-room-m2a";
 
 export const clockAt = (minute: number) => ({
   day: Math.floor(minute / 1440) + 1,
@@ -89,6 +91,7 @@ export function projectControlDossier({ world, db, row }: ControlSession, reside
     publicBio: resident.name + "是河湾的" + resident.role + "。",
     memories: controlMemories(world, residentId), relations: publicRelations(world, residentId),
     asks: asks.reverse().map(ask => JSON.parse(ask.public_json) as ControlAskRecord),
+    m2a: (() => { const state = projectControlM2a({ world, db, row }); return { items: state.items.filter(item => item.ownerId === residentId || item.holderId === residentId), money: state.money[residentId] ?? 0, debts: state.debts.filter(debt => debt.lenderId === residentId || debt.borrowerId === residentId), needs: state.needs[residentId], emotions: state.emotions[residentId], recentDecision: state.recentDecision && state.recentDecision.npcId === residentId ? state.recentDecision : null }; })(),
   };
 }
 
@@ -133,7 +136,17 @@ export function projectControl(owned: ControlSession) {
   return {
     schema: "control-observation.v1" as const, sessionRevision: row.revision, worldRevision: runtime.commandRevision ?? 0,
     clock: { ...clockAt(minute), tick: runtime.tick, tickMinutes: runtime.tickIntervalMinutes, endsAt: clockAt(end) },
-    places, residents, events,
+    places, residents, events: [...events, ...projectControlM2a(owned).events].sort(byTime).slice(-80),
+    m2a: projectControlM2a(owned),
     askBudget: { remaining: controlAskBudget(owned), resetsAt: nextDay <= end ? clockAt(nextDay) : null },
   };
+}
+
+export function projectControlCausal(owned: ControlSession, eventId: string) {
+  const state = readControlM2a(owned);
+  const event = state.actionLedger.find(item => item.id === eventId);
+  if (!event) throw new ControlRoomError("EVENT_NOT_FOUND", "找不到这条公开事件。", 404);
+  const decision = state.decisions.find(item => item.id === event.decisionId);
+  const actorId = event.actorIds[0];
+  return { schema: "control-causal-chain.v1", event: { id: event.id, summary: event.publicSummary, day: event.day, time: event.time, changesWorld: event.changesWorld }, decision: decision ? { id: decision.id, residentId: decision.npcId, actionKind: decision.actionKind, reason: decision.reason, source: decision.source } : null, context: { needs: state.needs[actorId], money: state.money[actorId] ?? 0, debts: state.debts.filter(debt => debt.lenderId === actorId || debt.borrowerId === actorId), presentResidentIds: event.witnessIds } };
 }
