@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ControlError, type AdvanceMinutes, type ControlObservation, type ControlSource, type ResidentDossier } from "./control-types";
+import { ControlError, type AdvanceMinutes, type CauseChain, type ControlObservation, type ControlSource, type ResidentDossier } from "./control-types";
 import { createServerSource, type MockAnswer } from "./control-source";
 import type { ContractIssue } from "./control-contract";
+import type { ControlReplay, ReplaySource } from "./control-replay";
 
 export type Speed = 1 | 4 | 16;
 export const SPEED_MINUTES: Record<Speed, AdvanceMinutes> = { 1: 15, 4: 60, 16: 240 };
@@ -23,14 +24,18 @@ function fitStep(minutes: AdvanceMinutes, left: number | null): AdvanceMinutes |
   return STEPS.find(step => step <= minutes && step <= left) ?? null;
 }
 
-type Flags = { fixture: boolean; debug: boolean; askBudget?: number; mockAnswer?: MockAnswer };
+type Flags = { fixture: boolean; debug: boolean; askBudget?: number; mockAnswer?: MockAnswer; runtime: "live" | "static"; replayUrl?: string };
 const MOCK_ANSWERS: MockAnswer[] = ["offline", "leakage", "truth", "fabrication"];
 
 function readFlags(): Flags {
   const params = new URLSearchParams(window.location.search);
   const budget = Number(params.get("askBudget"));
   const mock = params.get("mockAnswer") as MockAnswer | null;
+  const replay = params.get("replay");
   return {
+    runtime: params.get("runtime") === "static" ? "static" : "live",
+    // Same-origin paths only: a replay is fetched by the page, never from a host a link chose.
+    replayUrl: replay && replay.startsWith("/") && !replay.startsWith("//") ? replay : undefined,
     fixture: params.get("fixture") === "1", debug: params.get("debug") === "1",
     askBudget: Number.isFinite(budget) && budget > 0 ? budget : undefined,
     // Referee hooks for development and tests only; the backend rejects them in production too.
@@ -38,7 +43,31 @@ function readFlags(): Flags {
   };
 }
 
+async function loadReplaySource(replay: unknown, report: (issues: ContractIssue[]) => void): Promise<ControlSource> {
+  const { createReplaySource, readReplay } = await import("./control-replay");
+  const source = createReplaySource(readReplay(replay));
+  if (process.env.NODE_ENV === "production") return source;
+  const { withContractCheck } = await import("./control-contract");
+  return withContractCheck(source, report);
+}
+
+/** Static runtime: a replay file from `?replay=/path.json`, or in development a run of the fixture recorded on the spot. */
+async function pickReplay(flags: Flags, report: (issues: ContractIssue[]) => void): Promise<ControlSource> {
+  if (flags.replayUrl) {
+    const response = await fetch(flags.replayUrl, { cache: "no-store" }).catch(() => null);
+    if (!response?.ok) throw new ControlError("REPLAY_MISSING", "找不到这份回放文件。");
+    return loadReplaySource(await response.json().catch(() => null), report);
+  }
+  // Written as a branch, not an early return, so production builds drop the fixture import entirely.
+  if (process.env.NODE_ENV !== "production") {
+    const [{ createFixtureSource }, { recordReplay }] = await Promise.all([import("./control-fixture"), import("./control-replay")]);
+    return loadReplaySource(await recordReplay(createFixtureSource({ persist: false, latencyMs: 0 })), report);
+  }
+  throw new ControlError("REPLAY_MISSING", "静态回放需要一份回放文件（?replay=/路径.json）。");
+}
+
 async function pickSource(flags: Flags, report: (issues: ContractIssue[]) => void): Promise<ControlSource> {
+  if (flags.runtime === "static") return pickReplay(flags, report);
   if (process.env.NODE_ENV === "production") return createServerSource();
   // Development and test builds check every response against control-types.ts.
   const { withContractCheck } = await import("./control-contract");
@@ -51,7 +80,8 @@ async function pickSource(flags: Flags, report: (issues: ContractIssue[]) => voi
 
 export function useControlRoom() {
   const source = useRef<ControlSource | null>(null), busyRef = useRef(false), dossierSeq = useRef(0);
-  const [flags, setFlags] = useState<Flags>({ fixture: false, debug: false });
+  const [flags, setFlags] = useState<Flags>({ fixture: false, debug: false, runtime: "live" });
+  const [frame, setFrame] = useState<{ index: number; count: number } | null>(null);
   const [view, setView] = useState<ControlObservation | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [dossier, setDossier] = useState<ResidentDossier | null>(null);
@@ -73,12 +103,19 @@ export function useControlRoom() {
     const next = readFlags(); setFlags(next);
     let live = true;
     pickSource(next, reportContract).then(async created => {
+      if (!live) return;
       source.current = created;
       const first = await created.observe();
-      if (live) setView(first);
+      if (live) { setView(first); syncFrame(); }
     }).catch(caught => { if (live) fail(caught); });
     return () => { live = false; };
   }, [fail, reportContract]);
+
+  const replaySource = () => source.current?.kind === "replay" ? source.current as ReplaySource : null;
+  function syncFrame() {
+    const replay = replaySource();
+    setFrame(replay ? { index: replay.frameIndex(), count: replay.frameCount } : null);
+  }
 
   const refreshDossier = useCallback(async (residentId: string | null) => {
     const seq = ++dossierSeq.current;
@@ -94,7 +131,7 @@ export function useControlRoom() {
     const minutes = fitStep(requested, minutesLeft(viewRef.current));
     if (minutes === null) { setPlaying(false); setError(new ControlError("DAY_COMPLETE", "河湾的模拟日程已经结束。")); return; }
     busyRef.current = true; setBusy(true); setError(null);
-    try { setView(await source.current.advance(minutes)); }
+    try { setView(await source.current.advance(minutes)); syncFrame(); }
     catch (caught) { fail(caught); }
     finally { busyRef.current = false; setBusy(false); }
   }, [fail]);
@@ -124,8 +161,40 @@ export function useControlRoom() {
     finally { setAsking(false); }
   }, [fail]);
 
+  const seek = useCallback(async (index: number) => {
+    const replay = replaySource();
+    if (!replay) return;
+    setPlaying(false); setError(null);
+    try { setView(await replay.seek(index)); syncFrame(); } catch (caught) { fail(caught); }
+  }, [fail]);
+
+  const cause = useCallback(async (eventId: string): Promise<CauseChain | null> => {
+    if (!source.current?.cause) return null;
+    try { return await source.current.cause(eventId); } catch (caught) { fail(caught); return null; }
+  }, [fail]);
+
+  /** Swap in a replay file the observer picked; a bad file leaves the current view alone. */
+  const loadReplay = useCallback(async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      const next = await loadReplaySource(parsed, reportContract);
+      source.current = next; setPlaying(false); setError(null);
+      setView(await next.observe()); syncFrame();
+    } catch (caught) {
+      fail(caught instanceof ControlError ? caught : new ControlError("REPLAY_BAD", "读不了这个文件，它不是 JSON。"));
+    }
+  }, [fail, reportContract]);
+
+  const downloadReplay = useCallback(async () => {
+    const replay = replaySource();
+    if (!replay) return;
+    const { downloadReplay: save } = await import("./control-replay");
+    save((replay as ReplaySource & { replay: ControlReplay }).replay);
+  }, []);
+
   return {
     view, flags, sourceKind: source.current?.kind ?? null,
+    frame, seek, cause, loadReplay, downloadReplay,
     selected, select, dossier,
     playing, setPlaying, speed, setSpeed, busy, step: () => advance(15), advance,
     ask, asking, error, clearError: () => setError(null), contract

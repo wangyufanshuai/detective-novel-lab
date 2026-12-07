@@ -1,16 +1,65 @@
 "use client";
 import { useState } from "react";
-import { ASK_MAX_LENGTH, type AskBudget, type ControlPlace, type ControlResident, type ResidentDossier } from "./control-types";
+import { ASK_MAX_LENGTH, type AskBudget, type ControlPlace, type ControlResident, type ResidentDossier, type ResidentWorld } from "./control-types";
 import styles from "./control.module.css";
+
+const yuan = (fen: number) => `${Math.round(fen / 100)} 元`;
+const SOURCE_LABEL = { model: "模型决定", rules: "规则决定", fallback: "兜底规则" } as const;
+const NEEDS: Array<[keyof ResidentWorld["needs"], string]> = [["hunger", "饥饿"], ["energy", "精力"], ["loneliness", "孤单"], ["money", "钱的压力"]];
+
+function moodText(valence: number) {
+  if (valence >= 40) return "心情很好";
+  if (valence >= 10) return "心情不错";
+  if (valence > -10) return "心情平常";
+  if (valence > -40) return "有点低落";
+  return "很低落";
+}
+
+/** M2 prototype sections: what they hold and owe, what they need, and what they last decided and why. */
+function WorldSections({ residentId, world, nameOf }: { residentId: string; world: ResidentWorld; nameOf: (id: string) => string }) {
+  const decision = world.lastDecision;
+  return <>
+    <div className={styles.block} data-testid="dossier-world">
+      <h3>物与钱</h3>
+      <p>现金 {yuan(world.money)}</p>
+      {world.items.length > 0 && <ul className={styles.plainList}>
+        {world.items.map(item => <li key={item.id}>{item.label}{item.ownerId !== residentId && <span className={styles.muted}>（{nameOf(item.ownerId)}的，替人拿着）</span>}</li>)}
+      </ul>}
+      {world.debts.length > 0 && <ul className={styles.plainList}>
+        {world.debts.map(debt => <li key={debt.id} data-debt={debt.id}>
+          {debt.borrowerId === residentId ? `欠${nameOf(debt.lenderId)} ${yuan(debt.remaining)}` : `借给${nameOf(debt.borrowerId)}，还差 ${yuan(debt.remaining)}`}
+          <span className={styles.muted}>（第 {debt.dueDay} 天到期{debt.remaining < debt.amount ? `，原借 ${yuan(debt.amount)}` : ""}）</span>
+        </li>)}
+      </ul>}
+    </div>
+    <div className={styles.block} data-testid="dossier-needs">
+      <h3>需求与情绪</h3>
+      <dl className={styles.needs}>
+        {NEEDS.map(([key, label]) => <div key={key}>
+          <dt>{label}</dt>
+          <dd><meter min={0} max={100} low={30} high={70} optimum={key === "energy" ? 100 : 0} value={world.needs[key]} />{world.needs[key]}</dd>
+        </div>)}
+      </dl>
+      <p>{moodText(world.mood.valence)}<span className={styles.muted}>（{world.mood.valence > 0 ? "+" : ""}{world.mood.valence}）</span></p>
+    </div>
+    <div className={styles.block} data-testid="dossier-decision">
+      <h3>在打的主意</h3>
+      {decision ? <p>
+        <time>第{decision.at.day}天 {decision.at.time}</time> {decision.label}——{decision.reason}
+        <span className={styles.sourceTag} data-source={decision.source}>{SOURCE_LABEL[decision.source]}</span>
+      </p> : <p className={styles.muted}>还没拿过什么主意。</p>}
+    </div>
+  </>;
+}
 
 export function budgetText(budget: AskBudget) {
   if (budget.remaining > 0) return `今日还能问 ${budget.remaining} 次`;
   return budget.resetsAt ? `额度用完，第 ${budget.resetsAt.day} 天 ${budget.resetsAt.time} 恢复` : "额度用完";
 }
 
-export function ControlDossier({ resident, dossier, residents, places, budget, asking, debug, onSelect, onClose, onAsk }: {
+export function ControlDossier({ resident, dossier, residents, places, budget, asking, debug, readOnly = false, onSelect, onClose, onAsk }: {
   resident: ControlResident; dossier: ResidentDossier | null; residents: ControlResident[]; places: ControlPlace[];
-  budget: AskBudget; asking: boolean; debug: boolean;
+  budget: AskBudget; asking: boolean; debug: boolean; readOnly?: boolean;
   onSelect: (residentId: string) => void; onClose: () => void; onAsk: (question: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState("");
@@ -38,6 +87,7 @@ export function ControlDossier({ resident, dossier, residents, places, budget, a
       {resident.heading && <><dt>要去</dt><dd>{placeName(resident.heading.placeId)}{resident.heading.arrivesBy ? `（约 ${resident.heading.arrivesBy} 到）` : ""}</dd></>}
     </dl>
     {dossier && <p className={styles.bio}>{dossier.publicBio}</p>}
+    {dossier?.world && <WorldSections residentId={resident.id} world={dossier.world} nameOf={nameOf} />}
 
     {dossier && dossier.relations.length > 0 && <div className={styles.block}>
       <h3>相识</h3>
@@ -77,7 +127,7 @@ export function ControlDossier({ resident, dossier, residents, places, budget, a
           <span className={styles.sourceTag} data-source={record.source}>{record.source === "model" ? "模型回答" : "离线回答（规则）"}</span>
         </div>) : <p className={styles.muted}>还没问过。</p>}
       </div>
-      <form className={styles.askForm} onSubmit={event => { event.preventDefault(); void submit(); }}>
+      {readOnly ? <p className={styles.muted}>回放只能看，不能提问。</p> : <form className={styles.askForm} onSubmit={event => { event.preventDefault(); void submit(); }}>
         <textarea value={draft} maxLength={ASK_MAX_LENGTH} rows={2} placeholder={exhausted ? "今天问不了了" : `想问${resident.name}什么？`}
           disabled={exhausted} aria-label={`问${resident.name}`} data-testid="ask-input"
           onChange={event => setDraft(event.target.value)}
@@ -87,7 +137,7 @@ export function ControlDossier({ resident, dossier, residents, places, budget, a
           <span>{draft.length}/{ASK_MAX_LENGTH}</span>
           <button type="submit" disabled={exhausted || asking || !draft.trim()} data-testid="ask-submit">{asking ? "等回话……" : "问"}</button>
         </div>
-      </form>
+      </form>}
     </div>
   </section>;
 }

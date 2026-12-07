@@ -13,7 +13,44 @@ export type ControlResident = {
   heading?: { placeId: string; arrivesBy?: string };
 };
 
-export type ControlEvent = { id: string; day: number; time: string; placeId: string | null; actorIds: string[]; summary: string };
+export type ControlEvent = {
+  id: string; day: number; time: string; placeId: string | null; actorIds: string[]; summary: string;
+  /** M2 draft (m2a-codex-brief.md §8), optional until Codex's M2-a lands; field names follow its delivery doc. */
+  changesWorld?: boolean;
+  decisionId?: string | null;
+  refusal?: boolean;
+};
+
+/** A resident's choice and the reason given for it. `source` says who chose: the model, the rules, or the fallback. */
+export type ControlDecision = {
+  id: string; residentId: string; at: ClockStamp;
+  actionKind: string; label: string; reason: string;
+  source: "model" | "rules" | "fallback";
+};
+
+/** 0–100 each. `money` is the pressure of debts due soon against cash in hand. */
+export type ResidentNeeds = { hunger: number; energy: number; loneliness: number; money: number };
+
+/** M2 draft: what a resident holds, owes and wants. Money is in fen (1/100 元). */
+export type ResidentWorld = {
+  money: number;
+  items: Array<{ id: string; label: string; ownerId: string }>;
+  debts: Array<{ id: string; lenderId: string; borrowerId: string; amount: number; remaining: number; dueDay: number; sourceEventId?: string | null }>;
+  needs: ResidentNeeds;
+  /** −100…100, with the event that last moved it. */
+  mood: { valence: number; causeEventId: string | null };
+  lastDecision: ControlDecision | null;
+};
+
+/** "This event ← whose decision ← what they needed, had and who was there", newest first. */
+export type CauseChain = {
+  schema: "control-cause.v0"; eventId: string;
+  links: Array<{
+    event: ControlEvent;
+    decisions: ControlDecision[];
+    context: { placeId: string | null; presentIds: string[]; needs: ResidentNeeds; money: number } | null;
+  }>;
+};
 
 export type AskBudget = { remaining: number; resetsAt: ClockStamp | null };
 
@@ -41,6 +78,7 @@ export type ResidentDossier = {
   memories: Array<{ id: string; day: number; time: string; placeId: string | null; summary: string; confidence: number }>;
   relations: Array<{ residentId: string; label: string }>;
   asks: AskRecord[];
+  world?: ResidentWorld;
 };
 
 export type AdvanceMinutes = 15 | 60 | 240;
@@ -51,11 +89,16 @@ export class ControlError extends Error {
 
 /** Where the control room reads from: the dev/test fixture or the real backend. */
 export interface ControlSource {
-  kind: "fixture" | "server";
+  kind: "fixture" | "server" | "replay";
   observe(): Promise<ControlObservation>;
   advance(minutes: AdvanceMinutes): Promise<ControlObservation>;
   dossier(residentId: string): Promise<ResidentDossier>;
   ask(residentId: string, question: string): Promise<{ observation: ControlObservation; dossier: ResidentDossier; record: AskRecord }>;
+  /** M2 draft: the cause chain of an event that carries a `decisionId`. */
+  cause?(eventId: string): Promise<CauseChain>;
 }
+
+/** Events worth a look: anything that changed the world, a refusal, or two or more people together. */
+export const isNotable = (event: ControlEvent) => Boolean(event.changesWorld || event.refusal || event.actorIds.length > 1);
 
 export const ASK_MAX_LENGTH = 200;

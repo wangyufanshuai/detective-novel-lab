@@ -1,7 +1,7 @@
 /** Dev-only runtime check of what the control room receives. It compares every
  * response with control-types.ts and flags field names that must never reach a
  * browser (case truth, secrets, internal ledgers). Production builds skip it. */
-import type { AdvanceMinutes, ControlSource } from "./control-types";
+import type { AdvanceMinutes, ControlObservation, ControlSource } from "./control-types";
 
 export type ContractIssue = { at: string; path: string; problem: string; severity: "error" | "note" };
 
@@ -36,6 +36,33 @@ function describe(value: unknown) {
 }
 
 const stamp = shape({ day: int, time: hhmm });
+const score = (low: number, high: number): Check => (v, p, o) => { int(v, p, o); if (typeof v === "number" && (v < low || v > high)) fail(o, p, `expected ${low}…${high}, got ${v}`); };
+const nonNegative: Check = (v, p, o) => { int(v, p, o); if (typeof v === "number" && v < 0) fail(o, p, `expected ≥ 0, got ${v}`); };
+
+// M2 draft fields (m2a-codex-brief.md §8) are optional, so an M1 backend still conforms.
+function event(): Check {
+  return shape({
+    id: str, day: int, time: hhmm, placeId: nullable(str), actorIds: array(str), summary: str,
+    changesWorld: optional(bool), decisionId: optional(nullable(str)), refusal: optional(bool)
+  });
+}
+const decision = shape({ id: str, residentId: str, at: stamp, actionKind: str, label: str, reason: str, source: literal("model", "rules", "fallback") });
+const needs = shape({ hunger: score(0, 100), energy: score(0, 100), loneliness: score(0, 100), money: score(0, 100) });
+const world = shape({
+  money: nonNegative,
+  items: array(shape({ id: str, label: str, ownerId: str })),
+  debts: array(shape({ id: str, lenderId: str, borrowerId: str, amount: nonNegative, remaining: nonNegative, dueDay: int, sourceEventId: optional(nullable(str)) })),
+  needs,
+  mood: shape({ valence: score(-100, 100), causeEventId: nullable(str) }),
+  lastDecision: nullable(decision)
+});
+const cause = shape({
+  schema: literal("control-cause.v0"), eventId: str,
+  links: array(shape({
+    event: event(), decisions: array(decision),
+    context: nullable(shape({ placeId: nullable(str), presentIds: array(str), needs, money: nonNegative }))
+  }))
+});
 const askRecord = shape({ id: str, at: stamp, question: str, answer: nullable(str), source: literal("model", "offline"), blocked: bool });
 
 const observation = shape({
@@ -47,7 +74,7 @@ const observation = shape({
     id: str, name: str, role: str, placeId: nullable(str), x: num, y: num, activity: str,
     heading: optional(shape({ placeId: str, arrivesBy: optional(hhmm) }))
   })),
-  events: array(shape({ id: str, day: int, time: hhmm, placeId: nullable(str), actorIds: array(str), summary: str })),
+  events: array(event()),
   askBudget: shape({ remaining: int, resetsAt: nullable(stamp) })
 });
 
@@ -55,7 +82,8 @@ const dossier = shape({
   schema: literal("control-dossier.v1"), residentId: str, publicBio: str,
   memories: array(shape({ id: str, day: int, time: hhmm, placeId: nullable(str), summary: str, confidence: num })),
   relations: array(shape({ residentId: str, label: str })),
-  asks: array(askRecord)
+  asks: array(askRecord),
+  world: optional(world)
 });
 
 const askResult = shape({ observation, dossier, record: askRecord });
@@ -94,11 +122,11 @@ function blockedAnswers(records: unknown, path: string, out: ContractIssue[]) {
   });
 }
 
-export type ContractKind = "observation" | "dossier" | "ask";
+export type ContractKind = "observation" | "dossier" | "ask" | "cause";
 
 export function checkContract(kind: ContractKind, value: unknown): ContractIssue[] {
   const out: ContractIssue[] = [];
-  ({ observation, dossier, ask: askResult })[kind](value, "$", out);
+  ({ observation, dossier, ask: askResult, cause })[kind](value, "$", out);
   scanKeys(value, "$", out);
   if (kind === "observation") crossCheck(value, out);
   if (kind === "dossier" && isObject(value)) blockedAnswers(value.asks, "$.asks", out);
@@ -121,8 +149,12 @@ export function withContractCheck(source: ControlSource, report: (issues: Contra
     report(issues);
     return value;
   };
+  // Spread first so source-specific extras (a replay's seek and frame count) pass through.
+  const seek = (source as { seek?: (index: number) => Promise<ControlObservation> }).seek;
   return {
-    kind: source.kind,
+    ...source,
+    ...(seek ? { seek: async (index: number) => checked("observation", `seek ${index}`, await seek(index)) } : {}),
+    ...(source.cause ? { cause: async (eventId: string) => checked("cause", `cause ${eventId}`, await source.cause!(eventId)) } : {}),
     observe: async () => checked("observation", "observe", await source.observe()),
     advance: async (minutes: AdvanceMinutes) => checked("observation", `advance ${minutes}`, await source.advance(minutes)),
     dossier: async (residentId: string) => checked("dossier", `dossier ${residentId}`, await source.dossier(residentId)),

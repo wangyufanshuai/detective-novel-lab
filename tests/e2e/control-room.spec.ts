@@ -78,8 +78,8 @@ test.describe("control room · fixture", () => {
     await expect(events.first()).toBeVisible();
 
     // Clicking an event lights its place on the map; the filter narrows by resident.
-    await events.first().locator("button").click();
-    await expect(events.first().locator("button")).toHaveAttribute("aria-pressed", "true");
+    await events.first().locator("button[data-event]").click();
+    await expect(events.first().locator("button[data-event]")).toHaveAttribute("aria-pressed", "true");
     await page.getByTestId("feed-filter").selectOption("rb-zhou-yan");
     await expect(events.first()).toContainText("周砚");
   });
@@ -212,6 +212,13 @@ test.describe("control room · server (mock provider)", () => {
     const response = await page.request.get("/api/v1/town-play/control");
     expect(response.status()).toBe(401);
     expect((await response.json()).error.code).toBe("SESSION_MISSING");
+    // React's development mode mounts the room twice; the page must still start only one world.
+    const starts: string[] = [];
+    page.on("request", request => {
+      if (request.url().endsWith("/api/v1/town-play/control") && request.method() === "POST" && request.postData()?.includes('"command":"start"')) starts.push(request.postData()!);
+    });
     await openServer(page);
+    await page.waitForLoadState("networkidle");
+    expect(starts).toHaveLength(1);
   });
 });

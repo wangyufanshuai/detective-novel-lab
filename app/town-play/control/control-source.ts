@@ -30,19 +30,28 @@ const actionId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto 
 
 type AskResponse = { observation: ControlObservation; dossier: ResidentDossier; record: AskRecord } | { blocked: true };
 
+/** One observe-or-start in flight per page. React's development mode mounts the
+ * room twice; without this, a visitor with no cookie would start two worlds and
+ * orphan the first. */
+let observing: Promise<ControlObservation> | null = null;
+function observeOrStart() {
+  observing ??= (async () => {
+    try { return await call<ControlObservation>(); }
+    catch (error) {
+      if (!(error instanceof ControlError) || error.code !== "SESSION_MISSING") throw error;
+      return call<ControlObservation>({ command: "start", actionId: actionId() });
+    }
+  })().finally(() => { observing = null; });
+  return observing;
+}
+
 export function createServerSource(options: { mockAnswer?: MockAnswer } = {}): ControlSource {
   let worldRevision = 0, sessionRevision = 0;
   const keep = (observation: ControlObservation) => { worldRevision = observation.worldRevision; sessionRevision = observation.sessionRevision; return observation; };
   const dossier = (residentId: string) => call<ResidentDossier>(undefined, `?dossier=${encodeURIComponent(residentId)}`);
   return {
     kind: "server",
-    async observe() {
-      try { return keep(await call<ControlObservation>()); }
-      catch (error) {
-        if (!(error instanceof ControlError) || error.code !== "SESSION_MISSING") throw error;
-        return keep(await call<ControlObservation>({ command: "start", actionId: actionId() }));
-      }
-    },
+    async observe() { return keep(await observeOrStart()); },
     async advance(minutes: AdvanceMinutes) {
       return keep(await call<ControlObservation>({ command: "advance", actionId: actionId(), minutes, expectedWorldRevision: worldRevision, expectedSessionRevision: sessionRevision }));
     },
