@@ -6,7 +6,7 @@ import { splitTownPlayMemories } from "./riverbend-play-window";
 import { deflateSync, inflateSync } from "node:zlib";
 import { deserialize, serialize } from "node:v8";
 import type { MemoryRecord } from "@/packages/engine/src/world-types";
-import { assertBoundRecordWrite, assertWorldWrite, canAccessWorld, hasPrivateWorldRegistry } from "./private-world-access.ts";
+import { assertBoundRecordWrite, assertWorldWrite, canAccessWorld, hasPrivateControlRegistry, hasPrivateWorldRegistry } from "./private-world-access.ts";
 import type {
   PackageCatalogDetail,
   PackageCatalogEntry,
@@ -714,7 +714,11 @@ export const worldRepository = {
 
   listWorlds() {
     const db = getDb();
-    const filter = hasPrivateWorldRegistry(db) ? "where not exists (select 1 from town_exploration_sessions private where private.world_id = worlds.id)" : "";
+    const privateTables = [
+      ...(hasPrivateWorldRegistry(db) ? ["town_exploration_sessions"] : []),
+      ...(hasPrivateControlRegistry(db) ? ["town_control_sessions"] : []),
+    ];
+    const filter = privateTables.length ? "where " + privateTables.map(table => `not exists (select 1 from ${table} private where private.world_id = worlds.id)`).join(" and ") : "";
     return (db.prepare(`select id, data from worlds ${filter} order by updated_at desc limit 20`).all() as Row[]).map((row) => JSON.parse(row.data) as WorldState);
   },
 
