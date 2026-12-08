@@ -37,9 +37,18 @@ export async function recordReplay(source: ControlSource, options: { stepMinutes
     frames.push({ observation, dossiers });
     options.onFrame?.(frames.length);
   };
+  // The backend refuses a step past the deadline, so the last one shrinks to fit.
+  const minutesLeft = ({ clock }: ControlObservation) => {
+    if (!clock.endsAt) return Infinity;
+    const at = (day: number, time: string) => { const [h, m] = time.split(":").map(Number); return (day - 1) * 1440 + h * 60 + m; };
+    return at(clock.endsAt.day, clock.endsAt.time) - at(clock.day, clock.time);
+  };
   await capture(await source.observe());
   while (frames.length < maxFrames) {
-    try { await capture(await source.advance(stepMinutes)); }
+    const left = minutesLeft(frames[frames.length - 1].observation);
+    const step = ([stepMinutes, 60, 15] as AdvanceMinutes[]).find(minutes => minutes <= stepMinutes && minutes <= left);
+    if (!step) break;
+    try { await capture(await source.advance(step)); }
     catch (error) {
       if (error instanceof ControlError && error.code === "DAY_COMPLETE") break;
       throw error;

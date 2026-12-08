@@ -174,6 +174,31 @@ test.describe("control room · server (mock provider)", () => {
     await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", plusMinutes(before!, 15));
   });
 
+  test("M2-a: events carry a why, dossiers show money and needs, and raw responses match the wire format", async ({ page }) => {
+    // The contract badge counts both the raw M2-a responses (checkWire) and their reshaped views.
+    await openServer(page);
+    for (let i = 0; i < 4; i++) {
+      const before = await page.getByTestId("control-clock").getAttribute("data-time");
+      await page.getByTestId("time-step").click();
+      await expect(page.getByTestId("control-clock")).toHaveAttribute("data-time", plusMinutes(before!, 15));
+    }
+    const withWhy = page.getByTestId("control-events").locator(":scope > li").filter({ has: page.getByTestId("event-why") }).first();
+    await expect(withWhy).toBeVisible();
+    await expect(withWhy).toContainText("改变世界");
+    await withWhy.getByTestId("event-why").click();
+    const chain = withWhy.getByTestId("cause-chain");
+    await expect(chain).toContainText("规则决定");
+    await expect(chain).toContainText("手头");
+
+    await page.getByTestId("feed-world-only").click();
+    await expect(page.getByTestId("control-events").locator(":scope > li").filter({ hasNotText: "改变世界" })).toHaveCount(0);
+
+    await page.getByTestId("control-roster").locator("[data-resident]").first().click();
+    await expect(page.getByTestId("dossier-world")).toContainText(/现金 \d+ 元/);
+    await expect(page.getByTestId("dossier-needs").locator("meter")).toHaveCount(4);
+    await expect(page.getByTestId("dossier-decision")).toBeVisible();
+  });
+
   test("a dossier opens and a question spends one ask", async ({ page }) => {
     await openServer(page);
     const first = page.getByTestId("control-roster").locator("[data-resident]").first();

@@ -46,11 +46,11 @@ function event(): Check {
     changesWorld: optional(bool), decisionId: optional(nullable(str)), refusal: optional(bool)
   });
 }
-const decision = shape({ id: str, residentId: str, at: stamp, actionKind: str, label: str, reason: str, source: literal("model", "rules", "fallback") });
+const decision = shape({ id: str, residentId: str, at: optional(stamp), actionKind: str, label: str, reason: str, source: literal("model", "rules", "fallback") });
 const needs = shape({ hunger: score(0, 100), energy: score(0, 100), loneliness: score(0, 100), money: score(0, 100) });
 const world = shape({
   money: nonNegative,
-  items: array(shape({ id: str, label: str, ownerId: str })),
+  items: array(shape({ id: str, label: str, ownerId: nullable(str), holderId: optional(nullable(str)), placeId: optional(nullable(str)) })),
   debts: array(shape({ id: str, lenderId: str, borrowerId: str, amount: nonNegative, remaining: nonNegative, dueDay: int, sourceEventId: optional(nullable(str)) })),
   needs,
   mood: shape({ valence: score(-100, 100), causeEventId: nullable(str) }),
@@ -120,6 +120,49 @@ function blockedAnswers(records: unknown, path: string, out: ContractIssue[]) {
   records.forEach((record, index) => {
     if (isObject(record) && record.blocked === true && record.answer !== null) fail(out, `${path}[${index}].answer`, "a blocked answer must reach the client as null");
   });
+}
+
+/* Codex's M2-a wire format, checked before control-m2a-adapter.ts reshapes it, so a
+ * field the backend drops or renames still shows up here and not as a blank in the UI. */
+const record = (item: Check): Check => (v, p, o) => {
+  if (!isObject(v)) { fail(o, p, `expected object, got ${describe(v)}`); return; }
+  for (const [key, entry] of Object.entries(v)) item(entry, `${p}.${key}`, o);
+};
+const anyObject: Check = (v, p, o) => { if (!isObject(v)) fail(o, p, `expected object, got ${describe(v)}`); };
+const wireNeeds = shape({ hunger: score(0, 100), energy: score(0, 100), loneliness: score(0, 100), moneyPressure: score(0, 100) });
+const wireEmotion = shape({ value: score(-100, 100), reasonEventId: nullable(str) });
+const wireDecision = shape({ id: str, npcId: str, actionKind: str, reason: str, source: literal("model", "rules", "fallback"), tick: int });
+const wireItem = shape({ id: str, kind: str, label: str, ownerId: nullable(str), holderId: nullable(str), locationId: nullable(str) });
+const wireDebt = shape({ id: str, lenderId: str, borrowerId: str, amount: nonNegative, remaining: nonNegative, dueDay: int, sourceEventId: str });
+const wireEvent = shape({
+  id: str, day: int, time: hhmm, placeId: nullable(str), actorIds: array(str), summary: str,
+  params: optional(anyObject), changesWorld: optional(bool), decisionId: optional(nullable(str)),
+  refusal: optional(shape({ reason: str, byNpcId: optional(str) }))
+});
+const wireObservation = shape({
+  schema: literal("control-observation.v1"), sessionRevision: int, worldRevision: int, clock: anyObject, places: array(anyObject), residents: array(anyObject), askBudget: anyObject,
+  events: array(wireEvent),
+  m2a: optional(shape({ items: array(wireItem), money: record(nonNegative), debts: array(wireDebt), needs: record(wireNeeds), emotions: record(wireEmotion), recentDecision: nullable(wireDecision), events: array(wireEvent) }))
+});
+const wireDossier = shape({
+  schema: literal("control-dossier.v1"), residentId: str, publicBio: str, memories: array(anyObject), relations: array(anyObject), asks: array(anyObject),
+  m2a: optional(shape({ items: array(wireItem), money: nonNegative, debts: array(wireDebt), needs: wireNeeds, emotions: wireEmotion, recentDecision: nullable(wireDecision) }))
+});
+const wireCausal = shape({
+  schema: literal("control-causal-chain.v1"),
+  event: shape({ id: str, summary: str, day: int, time: hhmm, changesWorld: bool }),
+  decision: nullable(shape({ id: str, residentId: str, actionKind: str, reason: str, source: literal("model", "rules", "fallback") })),
+  context: shape({ needs: wireNeeds, money: nonNegative, debts: array(wireDebt), presentResidentIds: array(str) })
+});
+
+export type WireKind = "observation" | "dossier" | "causal";
+
+/** Checks a raw backend response, including the forbidden-name scan over every key. */
+export function checkWire(kind: WireKind, value: unknown): ContractIssue[] {
+  const out: ContractIssue[] = [];
+  ({ observation: wireObservation, dossier: wireDossier, causal: wireCausal })[kind](value, "$", out);
+  scanKeys(value, "$", out);
+  return out;
 }
 
 export type ContractKind = "observation" | "dossier" | "ask" | "cause";

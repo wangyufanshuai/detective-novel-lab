@@ -23,7 +23,8 @@ export type ControlEvent = {
 
 /** A resident's choice and the reason given for it. `source` says who chose: the model, the rules, or the fallback. */
 export type ControlDecision = {
-  id: string; residentId: string; at: ClockStamp;
+  /** When it was acted on; the backend's decisions carry only a tick, so this is filled from the event when known. */
+  id: string; residentId: string; at?: ClockStamp;
   actionKind: string; label: string; reason: string;
   source: "model" | "rules" | "fallback";
 };
@@ -34,7 +35,8 @@ export type ResidentNeeds = { hunger: number; energy: number; loneliness: number
 /** M2 draft: what a resident holds, owes and wants. Money is in fen (1/100 元). */
 export type ResidentWorld = {
   money: number;
-  items: Array<{ id: string; label: string; ownerId: string }>;
+  /** Things they own or hold. `holderId` is who has it in hand, `placeId` where it lies when nobody does. */
+  items: Array<{ id: string; label: string; ownerId: string | null; holderId?: string | null; placeId?: string | null }>;
   debts: Array<{ id: string; lenderId: string; borrowerId: string; amount: number; remaining: number; dueDay: number; sourceEventId?: string | null }>;
   needs: ResidentNeeds;
   /** −100…100, with the event that last moved it. */

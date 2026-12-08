@@ -16,14 +16,21 @@ function moodText(valence: number) {
 }
 
 /** M2 prototype sections: what they hold and owe, what they need, and what they last decided and why. */
-function WorldSections({ residentId, world, nameOf }: { residentId: string; world: ResidentWorld; nameOf: (id: string) => string }) {
+function itemNote(item: ResidentWorld["items"][number], residentId: string, nameOf: (id: string) => string, placeName: (id: string) => string) {
+  if (item.holderId && item.holderId !== residentId) return `（在${nameOf(item.holderId)}手上）`;
+  if (!item.holderId && item.placeId) return `（放在${placeName(item.placeId)}）`;
+  if (item.ownerId && item.ownerId !== residentId) return `（${nameOf(item.ownerId)}的，替人拿着）`;
+  return "";
+}
+
+function WorldSections({ residentId, world, nameOf, placeName }: { residentId: string; world: ResidentWorld; nameOf: (id: string) => string; placeName: (id: string) => string }) {
   const decision = world.lastDecision;
   return <>
     <div className={styles.block} data-testid="dossier-world">
       <h3>物与钱</h3>
       <p>现金 {yuan(world.money)}</p>
       {world.items.length > 0 && <ul className={styles.plainList}>
-        {world.items.map(item => <li key={item.id}>{item.label}{item.ownerId !== residentId && <span className={styles.muted}>（{nameOf(item.ownerId)}的，替人拿着）</span>}</li>)}
+        {world.items.map(item => { const note = itemNote(item, residentId, nameOf, placeName); return <li key={item.id}>{item.label}{note && <span className={styles.muted}>{note}</span>}</li>; })}
       </ul>}
       {world.debts.length > 0 && <ul className={styles.plainList}>
         {world.debts.map(debt => <li key={debt.id} data-debt={debt.id}>
@@ -45,7 +52,7 @@ function WorldSections({ residentId, world, nameOf }: { residentId: string; worl
     <div className={styles.block} data-testid="dossier-decision">
       <h3>在打的主意</h3>
       {decision ? <p>
-        <time>第{decision.at.day}天 {decision.at.time}</time> {decision.label}——{decision.reason}
+        {decision.at && <><time>第{decision.at.day}天 {decision.at.time}</time> </>}{decision.label}——{decision.reason}
         <span className={styles.sourceTag} data-source={decision.source}>{SOURCE_LABEL[decision.source]}</span>
       </p> : <p className={styles.muted}>还没拿过什么主意。</p>}
     </div>
@@ -87,7 +94,7 @@ export function ControlDossier({ resident, dossier, residents, places, budget, a
       {resident.heading && <><dt>要去</dt><dd>{placeName(resident.heading.placeId)}{resident.heading.arrivesBy ? `（约 ${resident.heading.arrivesBy} 到）` : ""}</dd></>}
     </dl>
     {dossier && <p className={styles.bio}>{dossier.publicBio}</p>}
-    {dossier?.world && <WorldSections residentId={resident.id} world={dossier.world} nameOf={nameOf} />}
+    {dossier?.world && <WorldSections residentId={resident.id} world={dossier.world} nameOf={nameOf} placeName={placeName} />}
 
     {dossier && dossier.relations.length > 0 && <div className={styles.block}>
       <h3>相识</h3>

@@ -24,7 +24,7 @@ function fitStep(minutes: AdvanceMinutes, left: number | null): AdvanceMinutes |
   return STEPS.find(step => step <= minutes && step <= left) ?? null;
 }
 
-type Flags = { fixture: boolean; debug: boolean; askBudget?: number; mockAnswer?: MockAnswer; runtime: "live" | "static"; replayUrl?: string };
+type Flags = { fixture: boolean; debug: boolean; askBudget?: number; mockAnswer?: MockAnswer; runtime: "live" | "static"; replayUrl?: string; recordServer: boolean };
 const MOCK_ANSWERS: MockAnswer[] = ["offline", "leakage", "truth", "fabrication"];
 
 function readFlags(): Flags {
@@ -37,6 +37,8 @@ function readFlags(): Flags {
     // Same-origin paths only: a replay is fetched by the page, never from a host a link chose.
     replayUrl: replay && replay.startsWith("/") && !replay.startsWith("//") ? replay : undefined,
     fixture: params.get("fixture") === "1", debug: params.get("debug") === "1",
+    // Development only: record the static replay from this visitor's own server session (it runs the session to its end).
+    recordServer: process.env.NODE_ENV !== "production" && params.get("record") === "server",
     askBudget: Number.isFinite(budget) && budget > 0 ? budget : undefined,
     // Referee hooks for development and tests only; the backend rejects them in production too.
     mockAnswer: process.env.NODE_ENV !== "production" && mock && MOCK_ANSWERS.includes(mock) ? mock : undefined
@@ -51,6 +53,8 @@ async function loadReplaySource(replay: unknown, report: (issues: ContractIssue[
   return withContractCheck(source, report);
 }
 
+let serverRecording: Promise<ControlReplay> | null = null;
+
 /** Static runtime: a replay file from `?replay=/path.json`, or in development a run of the fixture recorded on the spot. */
 async function pickReplay(flags: Flags, report: (issues: ContractIssue[]) => void): Promise<ControlSource> {
   if (flags.replayUrl) {
@@ -60,10 +64,28 @@ async function pickReplay(flags: Flags, report: (issues: ContractIssue[]) => voi
   }
   // Written as a branch, not an early return, so production builds drop the fixture import entirely.
   if (process.env.NODE_ENV !== "production") {
-    const [{ createFixtureSource }, { recordReplay }] = await Promise.all([import("./control-fixture"), import("./control-replay")]);
+    const { recordReplay } = await import("./control-replay");
+    if (flags.recordServer) {
+      // One recording per page: development mounts the room twice, and two recorders would race on one session.
+      serverRecording ??= checkedServerSource(flags, report).then(source => recordReplay(source)).finally(() => { serverRecording = null; });
+      return loadReplaySource(await serverRecording, report);
+    }
+    const { createFixtureSource } = await import("./control-fixture");
     return loadReplaySource(await recordReplay(createFixtureSource({ persist: false, latencyMs: 0 })), report);
   }
   throw new ControlError("REPLAY_MISSING", "静态回放需要一份回放文件（?replay=/路径.json）。");
+}
+
+/** Development: the real backend, with raw responses checked against Codex's wire format and reshaped ones against control-types.ts. */
+async function checkedServerSource(flags: Flags, report: (issues: ContractIssue[]) => void): Promise<ControlSource> {
+  const { checkWire, withContractCheck } = await import("./control-contract");
+  const inspect = (kind: "observation" | "dossier" | "causal", at: string, raw: unknown) => {
+    const issues = checkWire(kind, raw).map(issue => ({ ...issue, at: `wire ${at}` }));
+    const errors = issues.filter(issue => issue.severity === "error");
+    if (errors.length) console.error(`[control-contract] wire ${at}: ${errors.length} error(s)`, issues);
+    report(issues);
+  };
+  return withContractCheck(createServerSource({ mockAnswer: flags.mockAnswer, inspect }), report);
 }
 
 async function pickSource(flags: Flags, report: (issues: ContractIssue[]) => void): Promise<ControlSource> {
@@ -75,12 +97,12 @@ async function pickSource(flags: Flags, report: (issues: ContractIssue[]) => voi
     const { createFixtureSource } = await import("./control-fixture");
     return withContractCheck(createFixtureSource({ askBudget: flags.askBudget }), report);
   }
-  return withContractCheck(createServerSource({ mockAnswer: flags.mockAnswer }), report);
+  return checkedServerSource(flags, report);
 }
 
 export function useControlRoom() {
   const source = useRef<ControlSource | null>(null), busyRef = useRef(false), dossierSeq = useRef(0);
-  const [flags, setFlags] = useState<Flags>({ fixture: false, debug: false, runtime: "live" });
+  const [flags, setFlags] = useState<Flags>({ fixture: false, debug: false, runtime: "live", recordServer: false });
   const [frame, setFrame] = useState<{ index: number; count: number } | null>(null);
   const [view, setView] = useState<ControlObservation | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
