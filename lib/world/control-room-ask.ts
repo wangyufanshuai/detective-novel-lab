@@ -3,6 +3,7 @@ import { ControlRoomError, readControlReceipt, saveControlReceipt, withControlSe
 import { buildControlAskMessages, buildResidentKnowledge, judgeControlAnswer } from "./control-room-referee";
 import { boundedResidentProviderResponse } from "./resident-decision-provider";
 import { controlAskBudget, projectControl, projectControlDossier, type ControlAskRecord } from "./control-room-projection";
+import { projectControlM2b } from "./control-room-m2b";
 
 export type AskCommand = { command: "ask"; actionId: string; residentId: string; question: string; mockAnswer?: "offline" | "leakage" | "truth" | "fabrication" };
 export type AskResult = { observation: ReturnType<typeof projectControl>; dossier: ReturnType<typeof projectControlDossier>; record: ControlAskRecord } | { blocked: true };
@@ -55,7 +56,7 @@ export async function askControl(credentials: ControlCredentials, command: AskCo
     if (!prepared.replay) throw new ControlRoomError("ASK_PENDING", "这一问仍在处理，请用原动作标识重试。", 503);
     return { ...prepared.replay, replayed: true };
   }
-  const knowledge = withControlSession(credentials, owned => buildResidentKnowledge(owned.world, command.residentId));
+  const knowledge = withControlSession(credentials, owned => buildResidentKnowledge(owned.world, command.residentId, projectControlM2b(owned, command.residentId).beliefs));
   const generated = await providerAnswer(knowledge, command.question, command.mockAnswer);
   const findings = withControlSession(credentials, owned => judgeControlAnswer(owned.world, knowledge, generated.answer));
   const publicRecord = { id: prepared.id, at: prepared.at, question: command.question.trim(), answer: findings.length ? null : generated.answer, source: generated.source, blocked: findings.length > 0 };

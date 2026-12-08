@@ -43,7 +43,13 @@ const nonNegative: Check = (v, p, o) => { int(v, p, o); if (typeof v === "number
 function event(): Check {
   return shape({
     id: str, day: int, time: hhmm, placeId: nullable(str), actorIds: array(str), summary: str,
-    changesWorld: optional(bool), decisionId: optional(nullable(str)), refusal: optional(bool)
+    changesWorld: optional(bool), decisionId: optional(nullable(str)), refusal: optional((value, path, out) => {
+      if (typeof value === "boolean") return;
+      if (!isObject(value)) { fail(out, path, `expected boolean or object, got ${describe(value)}`); return; }
+      str(value.reason, `${path}.reason`, out);
+      optional(str)(value.byNpcId, `${path}.byNpcId`, out);
+    }),
+    params: optional((value, path, out) => { if (!isObject(value)) fail(out, path, `expected object, got ${describe(value)}`); })
   });
 }
 const decision = shape({ id: str, residentId: str, at: optional(stamp), actionKind: str, label: str, reason: str, source: literal("model", "rules", "fallback") });
@@ -57,7 +63,7 @@ const world = shape({
   lastDecision: nullable(decision)
 });
 const cause = shape({
-  schema: literal("control-cause.v0"), eventId: str,
+  schema: literal("control-cause.v0", "control-causal-chain.v1"), eventId: str,
   links: array(shape({
     event: event(), decisions: array(decision),
     context: nullable(shape({ placeId: nullable(str), presentIds: array(str), needs, money: nonNegative }))
@@ -83,6 +89,7 @@ const dossier = shape({
   memories: array(shape({ id: str, day: int, time: hhmm, placeId: nullable(str), summary: str, confidence: num })),
   relations: array(shape({ residentId: str, label: str })),
   asks: array(askRecord),
+  m2b: optional(shape({ schema: literal("control-beliefs.v1"), residentId: str, beliefs: array(shape({ subjectId: str, predicate: str, value: str, evidenceIds: array(str), confidence: num, updatedAt: stamp, evidence: array(shape({ id: str, type: str, holderNpcId: str, sourceEventId: str, subjectId: str, predicate: str, value: str, day: int, time: hhmm, locationId: str, confidence: num })) })) })),
   world: optional(world)
 });
 

@@ -61,7 +61,7 @@ function isAccusation(clause: string, name: string) {
   return new RegExp("(?:是|就是)" + name + "(?:(?:亲手|偷偷|故意))*" + action + "|" + name + "(?:(?:亲手|偷偷|故意))*" + action, "u").test(clause);
 }
 
-export function buildResidentKnowledge(world: ControlWorld, residentId: string) {
+export function buildResidentKnowledge(world: ControlWorld, residentId: string, beliefs: Array<{ value: string; confidence: number; evidenceIds: string[] }> = []) {
   const resident = world.npcs.find(npc => npc.id === residentId && npc.alive);
   if (!resident) throw new ControlRoomError("RESIDENT_NOT_FOUND", "这位居民不在河湾。", 404);
   const statements = readyStatements(world, residentId);
@@ -77,12 +77,13 @@ export function buildResidentKnowledge(world: ControlWorld, residentId: string) 
     statements,
     liePolicy: resident.liePolicy,
     withheld: resident.liePolicy ? resident.secret : "",
+    beliefs,
   };
 }
 
 export type Knowledge = ReturnType<typeof buildResidentKnowledge>;
 function supportingTexts(knowledge: Knowledge) {
-  return [knowledge.publicBio, ...knowledge.memories.map(memory => memory.summary), ...knowledge.statements.map(statement => statement.text)];
+  return [knowledge.publicBio, ...knowledge.memories.map(memory => memory.summary), ...knowledge.statements.map(statement => statement.text), ...knowledge.beliefs.map(belief => belief.value)];
 }
 const uncertainty = ["我不清楚", "我不知道", "这件事我说不准", "别处发生的事我没看见", "我只能说我记得的事", "我没有亲眼看见"];
 export function supportedReply(knowledge: Knowledge, answer: string) {
@@ -97,6 +98,11 @@ export function judgeControlAnswer(world: ControlWorld, knowledge: Knowledge, an
   const findings = new Map<string, Finding>();
   const flag = (category: Finding["category"], fingerprint: string) =>
     findings.set(category + ":" + fingerprint, { category, fingerprint });
+  if (knowledge.beliefs.length > 0) {
+    for (const clause of answerClauses) {
+      if (clause.length >= 5 && !sourceClauses.includes(clause) && !uncertainty.some(item => normalized(item) === clause)) flag("fabrication", "belief-boundary:" + clause);
+    }
+  }
   for (const { id, parts } of buildCaseFingerprints(world)) {
     if (answerClauses.some(clause => contains(clause, parts)) && !sourceClauses.some(clause => contains(clause, parts))) flag("leakage", id);
   }
@@ -133,6 +139,7 @@ export function buildControlAskMessages(knowledge: Knowledge, question: string) 
     content: JSON.stringify({
       identity: knowledge.identity, publicBio: knowledge.publicBio, relations: knowledge.relations,
       memories: knowledge.memories, statements: knowledge.statements.map(statement => statement.text),
+      beliefs: knowledge.beliefs,
       liePolicy: knowledge.liePolicy, unwillingToSay: knowledge.withheld, question,
     }),
   }];

@@ -17,6 +17,7 @@ export type WireObservation = Omit<ControlObservation, "events"> & {
 };
 export type WireDossier = Omit<ResidentDossier, "world"> & {
   m2a?: { items: WireItem[]; money: number; debts: WireDebt[]; needs: WireNeeds; emotions: WireEmotion; recentDecision: WireDecision | null };
+  m2b?: ResidentDossier["m2b"];
 };
 export type WireCausal = {
   schema: "control-causal-chain.v1";
@@ -72,7 +73,7 @@ export function createM2aAdapter() {
         mood: { valence: m2a.emotions.value, causeEventId: m2a.emotions.reasonEventId },
         lastDecision: m2a.recentDecision ? decision(m2a.recentDecision, m2a.recentDecision.npcId) : null
       };
-      return { ...rest, world };
+      return { ...rest, world, ...(wire.m2b ? { m2b: wire.m2b } : {}) };
     },
     /** The backend answers one link: the event, its decision, and the actor's state. */
     cause(wire: WireCausal): CauseChain {
