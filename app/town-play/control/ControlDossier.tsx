@@ -15,6 +15,20 @@ function moodText(valence: number) {
   return "很低落";
 }
 
+const EVIDENCE_LABEL: Record<string, string> = { direct: "亲眼所见", told: "告知", overheard: "偷听", lie: "谎言", misremembered: "记错", forgotten: "遗忘" };
+
+function BeliefsSection({ beliefs }: { beliefs: NonNullable<ResidentDossier["m2b"]>["beliefs"] }) {
+  return <div className={styles.block} data-testid="dossier-beliefs">
+    <h3>他相信的事</h3>
+    {beliefs.length === 0 ? <p className={styles.muted}>还没有形成可追溯的看法。</p> : <ul className={styles.plainList}>
+      {beliefs.map(belief => <li key={`${belief.subjectId}-${belief.predicate}-${belief.value}`}>
+        <span>{belief.value}</span>
+        <span className={styles.muted}>（{belief.evidence.map(item => EVIDENCE_LABEL[item.type] ?? item.type).join("、")}；依据 {belief.evidenceIds.length} 条）</span>
+      </li>)}
+    </ul>}
+  </div>;
+}
+
 /** M2 prototype sections: what they hold and owe, what they need, and what they last decided and why. */
 function WorldSections({ residentId, world, nameOf }: { residentId: string; world: ResidentWorld; nameOf: (id: string) => string }) {
   const decision = world.lastDecision;
@@ -88,6 +102,7 @@ export function ControlDossier({ resident, dossier, residents, places, budget, a
     </dl>
     {dossier && <p className={styles.bio}>{dossier.publicBio}</p>}
     {dossier?.world && <WorldSections residentId={resident.id} world={dossier.world} nameOf={nameOf} />}
+    {dossier?.m2b && <BeliefsSection beliefs={dossier.m2b.beliefs} />}
 
     {dossier && dossier.relations.length > 0 && <div className={styles.block}>
       <h3>相识</h3>

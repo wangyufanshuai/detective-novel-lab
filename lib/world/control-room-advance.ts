@@ -4,6 +4,7 @@ import { controlDatabase, controlRevisionConflict, ControlRoomError, incrementCo
 import { projectControl } from "./control-room-projection";
 import { worldRepository } from "./repository";
 import { advanceControlM2a } from "./control-room-m2a";
+import { advanceControlM2b } from "./control-room-m2b";
 
 type Advance = { command: "advance"; actionId: string; minutes: 15 | 60 | 240; expectedWorldRevision: number; expectedSessionRevision?: number };
 type Observation = ReturnType<typeof projectControl>;
@@ -59,6 +60,7 @@ export function advanceControl(credentials: ControlCredentials, command: Advance
       world: nextWorld, events: advanced.events, expectedRevision: command.expectedWorldRevision, compactRiverbend: true,
     })) throw controlRevisionConflict();
     advanceControlM2a(owned, command.minutes, nextWorld, advanced.events);
+    advanceControlM2b(owned);
     incrementControlRevision(owned);
     const data = projectControl({ ...owned, world: nextWorld });
     saveControlReceipt(owned, command.actionId, fingerprint, data);

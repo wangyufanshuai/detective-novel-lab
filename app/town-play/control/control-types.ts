@@ -80,6 +80,19 @@ export type ResidentDossier = {
   relations: Array<{ residentId: string; label: string }>;
   asks: AskRecord[];
   world?: ResidentWorld;
+  m2b?: {
+    schema: "control-beliefs.v1";
+    residentId: string;
+    beliefs: Array<{
+      subjectId: string;
+      predicate: string;
+      value: string;
+      evidenceIds: string[];
+      confidence: number;
+      updatedAt: ClockStamp;
+      evidence: Array<{ id: string; type: string; holderNpcId: string; sourceEventId: string; subjectId: string; predicate: string; value: string; day: number; time: string; locationId: string; confidence: number }>;
+    }>;
+  };
 };
 
 export type AdvanceMinutes = 15 | 60 | 240;

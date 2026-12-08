@@ -89,6 +89,7 @@ const dossier = shape({
   memories: array(shape({ id: str, day: int, time: hhmm, placeId: nullable(str), summary: str, confidence: num })),
   relations: array(shape({ residentId: str, label: str })),
   asks: array(askRecord),
+  m2b: optional(shape({ schema: literal("control-beliefs.v1"), residentId: str, beliefs: array(shape({ subjectId: str, predicate: str, value: str, evidenceIds: array(str), confidence: num, updatedAt: stamp, evidence: array(shape({ id: str, type: str, holderNpcId: str, sourceEventId: str, subjectId: str, predicate: str, value: str, day: int, time: hhmm, locationId: str, confidence: num })) })) })),
   world: optional(world)
 });
 
