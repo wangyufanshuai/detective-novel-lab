@@ -1,5 +1,5 @@
 import type { ControlSession } from "./control-room-store";
-import { initializeM2aWorld, advanceM2aMinutes, syncM2aFromWorld, type M2aWorldState } from "@/packages/engine/src/town/action-ledger";
+import { actionById, initializeM2aWorld, advanceM2aMinutes, syncM2aFromWorld, type M2aWorldState } from "@/packages/engine/src/town/action-ledger";
 import type { WorldEvent, WorldState } from "@/packages/engine/src/world-types";
 
 let initialized = new WeakSet<object>();
@@ -27,16 +27,19 @@ export function advanceControlM2a(owned: ControlSession, minutes: 15 | 60 | 240,
   writeControlM2a(owned, next);
   return next;
 }
-export function projectControlM2a(owned: ControlSession) {
+export function projectControlM2a(owned: ControlSession, residentId?: string) {
   const state = readControlM2a(owned);
+  const latest = [...state.decisions].reverse().find(decision => !residentId || decision.npcId === residentId);
   const recent = state.actionLedger.slice(-80).reverse().map(event => ({
     id: event.id, day: event.day, time: event.time, placeId: event.locationId, actorIds: event.actorIds,
     summary: event.publicSummary, params: event.params, changesWorld: event.changesWorld, decisionId: event.decisionId, ...(event.refusal ? { refusal: event.refusal } : {})
   }));
   return {
     items: state.items.map(item => ({ id: item.id, kind: item.kind, label: item.label, ownerId: item.ownerId, holderId: item.holderId, locationId: item.locationId })),
-    money: { ...state.money }, debts: state.debts.map(debt => ({ ...debt })), needs: structuredClone(state.needs), emotions: structuredClone(state.emotions),
-    recentDecision: state.decisions.at(-1) ? { ...state.decisions.at(-1) } : null, events: recent,
+    money: { ...state.money }, debts: state.debts.map(debt => ({ ...debt })),
+    needs: Object.fromEntries(Object.entries(state.needs).map(([residentId, needs]) => [residentId, { hunger: needs.hunger, energy: needs.energy, loneliness: needs.loneliness, money: needs.moneyPressure }])),
+    emotions: Object.fromEntries(Object.entries(state.emotions).map(([residentId, emotion]) => [residentId, { value: emotion.value, causeEventId: emotion.reasonEventId }])),
+    recentDecision: latest ? { id: latest.id, residentId: latest.npcId, at: { day: state.currentDay, time: state.currentTime }, actionKind: latest.actionKind, label: actionById(latest.actionKind)?.label || latest.actionKind, reason: latest.reason, source: latest.source } : null, events: recent,
   };
 }
 export function exportControlM2aReplay(owned: ControlSession) {

@@ -31,10 +31,13 @@ try {
   const dossier = await send(undefined, "?dossier=rb-bai-lu");
   assert.ok(dossier.data.data.m2a);
   assert.equal(typeof dossier.data.data.m2a.money, "number");
+  assert.equal(typeof dossier.data.data.m2a.needs.money, "number");
+  assert.equal(dossier.data.data.m2a.recentDecision?.residentId, "rb-bai-lu");
   const causalId = advanced.data.data.m2a.events.at(-1).id;
   const causal = await send(undefined, `?causal=${encodeURIComponent(causalId)}`);
   assert.equal(causal.data.data.schema, "control-causal-chain.v1");
   assert.equal(causal.data.data.event.id, causalId);
+  assert.equal(typeof causal.data.data.context.needs.money, "number");
   const replay = await GET_REPLAY(new NextRequest("http://localhost:3187/api/v1/town-play/control/replay", { headers: { Cookie: cookie } }));
   const replayData = await replay.json();
   assert.equal(replay.status, 200);

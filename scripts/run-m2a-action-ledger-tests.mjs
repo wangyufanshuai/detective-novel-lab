@@ -26,4 +26,6 @@ assert.deepEqual(ledger.publicM2aState(folded), ledger.publicM2aState(advanced))
 const replay = ledger.replayM2a(advanced.initialSnapshot, advanced.actionLedger);
 assert.equal(replay.stateHash, ledger.m2aStateHash(advanced));
 assert.deepEqual(replay.state, advanced);
+const moved = ledger.applyM2aAction(advanced, { actionKind: "move", actorId: world.npcs[0].id, targetLocationId: world.locations[1].id, actionId: "move-check", worldRevision: advanced.worldRevision, source: "rules" });
+assert.equal(moved.event.changesWorld, false, "movement must remain visible without being marked as a world-changing event");
 console.log("PASS M2-a registry, gray-off, settlement, refusal, fold and replay invariants");
