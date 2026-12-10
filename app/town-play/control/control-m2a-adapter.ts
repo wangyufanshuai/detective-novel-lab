@@ -5,9 +5,11 @@
  * reports it. */
 import type { CauseChain, ClockStamp, ControlDecision, ControlEvent, ControlObservation, ResidentDossier, ResidentNeeds, ResidentWorld } from "./control-types";
 
-export type WireNeeds = { hunger: number; energy: number; loneliness: number; moneyPressure: number };
-export type WireEmotion = { value: number; reasonEventId: string | null };
-export type WireDecision = { id: string; npcId: string; actionKind: string; reason: string; source: ControlDecision["source"]; tick: number };
+/** Since 4a733d3 the backend sends the view's names for needs, mood and decisions. */
+export type WireNeeds = ResidentNeeds;
+export type WireEmotion = { value: number; causeEventId: string | null };
+/** `at` is the clock when the dossier was read, not when the decision was made, so the adapter does not show it. */
+export type WireDecision = { id: string; residentId: string; at: ClockStamp; actionKind: string; label: string; reason: string; source: ControlDecision["source"] };
 export type WireItem = { id: string; kind: string; label: string; ownerId: string | null; holderId: string | null; locationId: string | null };
 export type WireDebt = { id: string; lenderId: string; borrowerId: string; amount: number; remaining: number; dueDay: number; sourceEventId: string };
 export type WireEvent = Omit<ControlEvent, "refusal"> & { params?: Record<string, unknown>; refusal?: { reason: string; byNpcId?: string } };
@@ -21,7 +23,7 @@ export type WireDossier = Omit<ResidentDossier, "world"> & {
 };
 export type WireCausal = {
   schema: "control-causal-chain.v1";
-  event: { id: string; summary: string; day: number; time: string; changesWorld: boolean };
+  event: WireEvent & { changesWorld: boolean };
   decision: { id: string; residentId: string; actionKind: string; reason: string; source: ControlDecision["source"] } | null;
   context: { needs: WireNeeds; money: number; debts: WireDebt[]; presentResidentIds: string[] };
 };
@@ -31,9 +33,8 @@ const ACTION_LABEL: Record<string, string> = {
   move: "去别处", work: "工作", rest: "休息", sleep: "睡觉", eat: "吃饭", buy: "买东西", sell: "卖东西", talk: "闲聊",
   "borrow-money": "借钱", "repay-money": "还钱", "give-item": "送东西", "request-help": "求助", "relay-message": "托人传话", argue: "争执"
 };
-const actionLabel = (kind: string) => ACTION_LABEL[kind] ?? kind;
 
-const needs = (wire: WireNeeds): ResidentNeeds => ({ hunger: wire.hunger, energy: wire.energy, loneliness: wire.loneliness, money: wire.moneyPressure });
+const needs = (wire: WireNeeds): ResidentNeeds => ({ hunger: wire.hunger, energy: wire.energy, loneliness: wire.loneliness, money: wire.money });
 
 export function adaptEvent(wire: WireEvent): ControlEvent {
   const event: ControlEvent = { id: wire.id, day: wire.day, time: wire.time, placeId: wire.placeId, actorIds: wire.actorIds, summary: wire.summary };
@@ -43,16 +44,16 @@ export function adaptEvent(wire: WireEvent): ControlEvent {
   return event;
 }
 
-/** Remembers when each decision was acted on, since a decision itself carries only a tick. */
+/** Remembers when each decision was acted on: the backend's own `at` on a decision is the read time. */
 export function createM2aAdapter() {
   const events = new Map<string, ControlEvent>(), decidedAt = new Map<string, ClockStamp>();
   const remember = (event: ControlEvent) => {
     events.set(event.id, event);
     if (event.decisionId && !decidedAt.has(event.decisionId)) decidedAt.set(event.decisionId, { day: event.day, time: event.time });
   };
-  const decision = (wire: { id: string; actionKind: string; reason: string; source: ControlDecision["source"] }, residentId: string): ControlDecision => {
+  const decision = (wire: { id: string; actionKind: string; label?: string; reason: string; source: ControlDecision["source"] }, residentId: string): ControlDecision => {
     const at = decidedAt.get(wire.id);
-    return { id: wire.id, residentId, ...(at ? { at } : {}), actionKind: wire.actionKind, label: actionLabel(wire.actionKind), reason: wire.reason, source: wire.source };
+    return { id: wire.id, residentId, ...(at ? { at } : {}), actionKind: wire.actionKind, label: ACTION_LABEL[wire.actionKind] ?? wire.label ?? wire.actionKind, reason: wire.reason, source: wire.source };
   };
 
   return {
@@ -70,18 +71,15 @@ export function createM2aAdapter() {
         items: m2a.items.map(item => ({ id: item.id, label: item.label, ownerId: item.ownerId, holderId: item.holderId, placeId: item.locationId })),
         debts: m2a.debts.map(debt => ({ ...debt })),
         needs: needs(m2a.needs),
-        mood: { valence: m2a.emotions.value, causeEventId: m2a.emotions.reasonEventId },
-        lastDecision: m2a.recentDecision ? decision(m2a.recentDecision, m2a.recentDecision.npcId) : null
+        mood: { valence: m2a.emotions.value, causeEventId: m2a.emotions.causeEventId },
+        lastDecision: m2a.recentDecision ? decision(m2a.recentDecision, m2a.recentDecision.residentId) : null
       };
-      return { ...rest, world, ...(wire.m2b ? { m2b: wire.m2b } : {}) };
+      return { ...rest, world };
     },
     /** The backend answers one link: the event, its decision, and the actor's state. */
     cause(wire: WireCausal): CauseChain {
       const known = events.get(wire.event.id);
-      const event: ControlEvent = known ?? {
-        id: wire.event.id, day: wire.event.day, time: wire.event.time, placeId: null,
-        actorIds: wire.decision ? [wire.decision.residentId] : [], summary: wire.event.summary, changesWorld: wire.event.changesWorld
-      };
+      const event: ControlEvent = known ?? adaptEvent(wire.event);
       if (wire.decision && !decidedAt.has(wire.decision.id)) decidedAt.set(wire.decision.id, { day: wire.event.day, time: wire.event.time });
       return {
         schema: "control-cause.v0", eventId: wire.event.id,

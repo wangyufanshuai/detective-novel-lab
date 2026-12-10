@@ -136,9 +136,9 @@ const record = (item: Check): Check => (v, p, o) => {
   for (const [key, entry] of Object.entries(v)) item(entry, `${p}.${key}`, o);
 };
 const anyObject: Check = (v, p, o) => { if (!isObject(v)) fail(o, p, `expected object, got ${describe(v)}`); };
-const wireNeeds = shape({ hunger: score(0, 100), energy: score(0, 100), loneliness: score(0, 100), moneyPressure: score(0, 100) });
-const wireEmotion = shape({ value: score(-100, 100), reasonEventId: nullable(str) });
-const wireDecision = shape({ id: str, npcId: str, actionKind: str, reason: str, source: literal("model", "rules", "fallback"), tick: int });
+const wireNeeds = shape({ hunger: score(0, 100), energy: score(0, 100), loneliness: score(0, 100), money: score(0, 100) });
+const wireEmotion = shape({ value: score(-100, 100), causeEventId: nullable(str) });
+const wireDecision = shape({ id: str, residentId: str, at: stamp, actionKind: str, label: str, reason: str, source: literal("model", "rules", "fallback") });
 const wireItem = shape({ id: str, kind: str, label: str, ownerId: nullable(str), holderId: nullable(str), locationId: nullable(str) });
 const wireDebt = shape({ id: str, lenderId: str, borrowerId: str, amount: nonNegative, remaining: nonNegative, dueDay: int, sourceEventId: str });
 const wireEvent = shape({
@@ -153,11 +153,16 @@ const wireObservation = shape({
 });
 const wireDossier = shape({
   schema: literal("control-dossier.v1"), residentId: str, publicBio: str, memories: array(anyObject), relations: array(anyObject), asks: array(anyObject),
-  m2a: optional(shape({ items: array(wireItem), money: nonNegative, debts: array(wireDebt), needs: wireNeeds, emotions: wireEmotion, recentDecision: nullable(wireDecision) }))
+  m2a: optional(shape({ items: array(wireItem), money: nonNegative, debts: array(wireDebt), needs: wireNeeds, emotions: wireEmotion, recentDecision: nullable(wireDecision) })),
+  m2b: optional(anyObject)
 });
 const wireCausal = shape({
   schema: literal("control-causal-chain.v1"),
-  event: shape({ id: str, summary: str, day: int, time: hhmm, changesWorld: bool }),
+  event: shape({
+    id: str, day: int, time: hhmm, placeId: nullable(str), actorIds: array(str), summary: str,
+    params: optional(anyObject), changesWorld: bool, decisionId: optional(nullable(str)),
+    refusal: optional(shape({ reason: str, byNpcId: optional(str) }))
+  }),
   decision: nullable(shape({ id: str, residentId: str, actionKind: str, reason: str, source: literal("model", "rules", "fallback") })),
   context: shape({ needs: wireNeeds, money: nonNegative, debts: array(wireDebt), presentResidentIds: array(str) })
 });

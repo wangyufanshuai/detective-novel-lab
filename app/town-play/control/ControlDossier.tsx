@@ -60,13 +60,20 @@ function WorldSections({ residentId, world, nameOf, placeName }: { residentId: s
   </>;
 }
 
+/** "亲眼所见 ×5" rather than the same label five times. */
+function evidenceSummary(evidence: Array<{ type: string }>) {
+  const counts = new Map<string, number>();
+  for (const item of evidence) counts.set(item.type, (counts.get(item.type) ?? 0) + 1);
+  return [...counts].map(([type, n]) => `${EVIDENCE_LABEL[type] ?? type}${n > 1 ? ` ×${n}` : ""}`).join("、");
+}
+
 function BeliefsSection({ beliefs }: { beliefs: NonNullable<ResidentDossier["m2b"]>["beliefs"] }) {
   return <div className={styles.block} data-testid="dossier-beliefs">
     <h3>他相信的事</h3>
     {beliefs.length === 0 ? <p className={styles.muted}>还没有形成可追溯的看法。</p> : <ul className={styles.plainList}>
       {beliefs.map(belief => <li key={`${belief.subjectId}-${belief.predicate}-${belief.value}`}>
         <span>{belief.value}</span>
-        <span className={styles.muted}>（{belief.evidence.map(item => EVIDENCE_LABEL[item.type] ?? item.type).join("、")}；依据 {belief.evidenceIds.length} 条）</span>
+        <span className={styles.muted}>（{evidenceSummary(belief.evidence)}；依据 {belief.evidenceIds.length} 条）</span>
       </li>)}
     </ul>}
   </div>;
